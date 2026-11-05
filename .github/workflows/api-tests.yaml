@@ -1,0 +1,52 @@
+# 每次 push 或开 PR,GitHub 自动: 装依赖 → 启动服务 → 跑接口测试
+name: API Tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  api-test:
+    runs-on: ubuntu-latest
+    env:
+      PORT: 3000
+      BUNNY_API_KEY: ci-test-key   # 只给测试用的假钥匙,不是你真正的钥匙
+      BASE_URL: http://localhost:3000
+
+    steps:
+      - name: 拉取代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: 安装后端依赖
+        run: npm ci
+
+      - name: 后台启动服务
+        run: |
+          node server.js > server.log 2>&1 &
+          # 最多等 30 秒,直到 /health 有响应
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:3000/health && exit 0
+            sleep 1
+          done
+          echo "服务没有启动起来:"; cat server.log; exit 1
+
+      - name: 安装 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 安装测试依赖
+        run: pip install -r tests/requirements.txt
+
+      - name: 运行接口测试
+        run: pytest tests -v
+
+      - name: 失败时打印服务日志
+        if: failure()
+        run: cat server.log
