@@ -3,3 +3,4 @@ node_modules/
 __pycache__/
 token.txt
 bunnylog/qitan.json
+ombre-brain/buckets-backup*/
