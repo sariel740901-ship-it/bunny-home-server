@@ -182,8 +182,33 @@ body.kb .tabbar{display:none}
 .think-hd:hover{color:var(--accent);border-color:var(--accent)}
 .think-hd.has-sum{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;border:none;border-left:2px solid var(--border);border-radius:0;padding:1px 2px 1px 10px;font-size:12.5px;line-height:1.65}
 .think-hd.has-sum:hover{border-color:var(--accent)}
-/* 本轮用到的工具小标记 */
-.tused{margin:1px 0 6px;font-size:11px;color:var(--muted);opacity:.75;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans SC',sans-serif}
+/* 本轮的工具调用: 整组折成一行,点开是每次调用一行,再点某一行看查了什么、拿回了什么 */
+.tc{margin:1px 0 8px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans SC',sans-serif;font-size:12px;color:var(--muted)}
+.tc summary{list-style:none;cursor:pointer;user-select:none;-webkit-user-select:none}
+.tc summary::-webkit-details-marker{display:none}
+.tc-hd{display:inline-flex;align-items:center;gap:6px;max-width:100%;padding:3px 10px;border:1px solid var(--border);border-radius:11px;transition:color .15s,border-color .15s}
+.tc-hd:hover{color:var(--accent);border-color:var(--accent)}
+.tc-hd .tc-sum{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.tc-ar{flex-shrink:0;display:inline-block;transition:transform .15s;opacity:.7}
+.tc[open]>.tc-hd .tc-ar{transform:rotate(90deg)}
+.tc-flag{flex-shrink:0;font-size:11px;white-space:nowrap}
+.tc-list{margin-top:6px;border-left:2px solid var(--border);padding-left:8px;display:flex;flex-direction:column;gap:1px}
+.tc-item>summary{display:flex;align-items:center;gap:7px;padding:4px 6px;border-radius:8px;line-height:1.5}
+.tc-item>summary:hover{background:var(--chip)}
+.tc-item[open]>summary{background:var(--chip)}
+.tc-item b{font-weight:600;color:var(--text);white-space:nowrap;font-size:12px}
+.tc-item .tc-x{font-size:11px;opacity:.8;white-space:nowrap}
+.tc-brief{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11.5px}
+.tc-dot{flex-shrink:0;width:7px;height:7px;border-radius:50%;background:var(--muted);opacity:.55}
+.st-ok .tc-dot{background:#5c8a5c;opacity:1}
+.st-queued .tc-dot{background:#c9962b;opacity:1}
+.st-fail .tc-dot{background:#e0524d;opacity:1}
+.tc-flag.ok{color:#5c8a5c}.tc-flag.queued{color:#c9962b}.tc-flag.fail{color:#e0524d}
+.tc-body{margin:4px 0 6px 14px;padding:8px 10px;background:var(--bg2);border:1px solid var(--border);border-radius:10px;font-size:12px;line-height:1.6}
+.tc-body+.tc-body{margin-top:-2px}
+.tc-k{font-size:11px;opacity:.8;margin-top:4px}
+.tc-k:first-child{margin-top:0}
+.tc-v{color:var(--text);opacity:.9;white-space:pre-wrap;word-break:break-word;max-height:220px;overflow-y:auto}
 .tool-row b{font-weight:600;white-space:nowrap}
 .tool-row .td{flex:1;color:var(--muted);font-size:12px;line-height:1.5}
 .tool-row .st{font-size:11.5px;white-space:nowrap;color:var(--muted)}
@@ -547,6 +572,25 @@ async function loadTools(){
     const list=await fetch('/api/tools').then(r=>r.json());
     if(!Array.isArray(list))throw 0;
     box.innerHTML='';
+    // 工具多了不堆一块: 分成"聊天时能开关的"和"其他本领"两组,标题可点开收起;第二组默认收着
+    const groups=[
+      {title:'聊天时带着的',items:list.filter(t=>t.switch),open:!0},
+      {title:'其他本领',items:list.filter(t=>!t.switch),open:!1}
+    ].filter(g=>g.items.length);
+    const secs=new Map();
+    for(const g of groups){
+      const hd=document.createElement('div');hd.className='tool-hd';
+      const tt=document.createElement('b');tt.textContent=g.title;
+      const cnt=document.createElement('span');
+      const onN=g.items.filter(t=>t.on).length;
+      const arrow=()=>(sec.style.display==='none'?' ›':' ⌄');
+      const sec=document.createElement('div');sec.style.display=g.open?'':'none';
+      cnt.textContent=g.items.length+' 个 · 带着 '+onN+arrow();
+      hd.onclick=()=>{sec.style.display=sec.style.display==='none'?'':'none';cnt.textContent=g.items.length+' 个 · 带着 '+onN+arrow();};
+      hd.appendChild(tt);hd.appendChild(cnt);
+      box.appendChild(hd);box.appendChild(sec);
+      for(const t of g.items)secs.set(t,sec);
+    }
     for(const t of list){
       const d=document.createElement('div');d.className='tool-row';
       const b=document.createElement('b');b.textContent=t.name;
@@ -576,7 +620,7 @@ async function loadTools(){
         const st=document.createElement('span');st.className='st'+(t.on?' on':'');st.textContent=t.on?'带着':'没带';
         d.appendChild(st);
       }
-      box.appendChild(d);
+      (secs.get(t)||box).appendChild(d);
     }
     toolsLoaded=!0;
   }catch(e){box.innerHTML='<div class="tool-loading">没看清,下次拉开再看</div>';}
@@ -778,12 +822,103 @@ function needsTrans(t){
   const fo=(t.match(/[A-Za-z぀-ヿ가-힯Ѐ-ӿ]/g)||[]).length;
   return fo>=2&&fo>zh;
 }
-// 工具标记: 摘出 [tools]本轮用了什么[/tools]
+// 工具调用: 新消息是 [tcalls]JSON明细[/tcalls],旧消息是 [tools]名字 · 名字[/tools]
+// 都摘出来变成同一种列表: [{k,n,st,q?,r?,note?}]
 function splitTools(content){
   content=String(content==null?'':content);
-  const m=content.match(/^\s*\[tools\]([\s\S]*?)\[\/tools\]\s*/);
-  if(!m)return {tools:'',rest:content};
-  return {tools:m[1].trim(),rest:content.slice(m[0].length)};
+  const m=content.match(/^\s*\[tcalls\]([\s\S]*?)\[\/tcalls\]\s*/);
+  if(m){
+    let calls=[];
+    try{calls=JSON.parse(m[1]);}catch(e){}
+    return {calls:Array.isArray(calls)?calls:[],rest:content.slice(m[0].length)};
+  }
+  const o=content.match(/^\s*\[tools\]([\s\S]*?)\[\/tools\]\s*/);
+  if(!o)return {calls:[],rest:content};
+  return {calls:legacyCalls(o[1].trim()),rest:content.slice(o[0].length)};
+}
+// 旧消息只记了名字: 尽量还原成列表,点开时说明当时没留明细
+function legacyCalls(text){
+  return text.split(/\s*·\s*/).filter(Boolean).map(s=>{
+    const mm=s.match(/^记忆[:：](.*)$/);
+    if(mm){
+      const d=mm[1];
+      return {k:'hold',n:'存记忆',st:/已写入/.test(d)?'ok':/暂存/.test(d)?'queued':'fail',note:d,old:!0};
+    }
+    return {k:s,n:s,st:'ok',old:!0};
+  });
+}
+const TC_EMPTY={recall:'没想起相关的',surface:'这会儿没浮上什么',mood:'没拿到心绪',dreams:'最近没做梦',vision:'没看清'};
+function tcFirstLine(t){return String(t||'').split('\n').map(x=>x.replace(/^[·\s]+/,'').trim()).find(Boolean)||'';}
+function tcBrief(c){
+  if(c.st==='fail')return c.note||'没成';
+  if(c.st==='queued')return c.note||'暂存了,回头补写';
+  if(c.st==='empty')return c.note&&!/刚拿过/.test(c.note)?c.note:(TC_EMPTY[c.k]||'没拿到什么');
+  if(c.old)return c.note||'';
+  return tcFirstLine(c.r)||c.note||'';
+}
+// 同一种调用连着好几次、结果又不一样时,简介写成各自的结果数
+function tcMix(g){
+  const W={ok:'成了',queued:'暂存',fail:'没成',empty:'空的'},n={};
+  for(const c of g)n[c.st]=(n[c.st]||0)+1;
+  return ['ok','queued','fail','empty'].filter(k=>n[k]).map(k=>n[k]+' 次'+W[k]).join(' · ');
+}
+// 一次调用的明细卡: 查了什么 / 拿回了什么 / 补充
+function tcBody(c){
+  const b=document.createElement('div');b.className='tc-body';
+  const add=(k,v)=>{
+    if(!v)return;
+    const kk=document.createElement('div');kk.className='tc-k';kk.textContent=k;
+    const vv=document.createElement('div');vv.className='tc-v';vv.textContent=v;
+    b.appendChild(kk);b.appendChild(vv);
+  };
+  if(c.old){add('说明','这是改版前的消息,当时只记了用到哪些工具,没留明细。'+(c.note?'\n'+c.note:''));return b;}
+  add(c.k==='recall'?'拿她这句去找':'查了',c.q);
+  add(c.k==='hold'?'写进去的':'拿回来的',c.r||(c.st==='empty'?(TC_EMPTY[c.k]||'什么也没有'):''));
+  add(c.st==='fail'?'没成的原因':'补充',c.note);
+  return b;
+}
+// 整组: 默认折成一行;连着的同一种调用(比如一次存了两条记忆)并成一行,标 ×2
+function renderToolCalls(calls){
+  const groups=[];
+  for(const c of calls){
+    const g=groups[groups.length-1];
+    if(g&&g[0].k===c.k)g.push(c);else groups.push([c]);
+  }
+  const box=document.createElement('details');box.className='tc';
+  const hd=document.createElement('summary');hd.className='tc-hd';
+  const hit=groups.filter(g=>g.some(c=>c.st!=='empty')).map(g=>g[0].n);
+  const sum=document.createElement('span');sum.className='tc-sum';
+  sum.textContent=hit.length
+    ?'用了 '+(hit.length>3?hit.slice(0,3).join('、')+' 等 '+hit.length+' 个':hit.join('、'))
+    :'看了 '+groups.length+' 处,没拿到什么';
+  hd.appendChild(sum);
+  // 状态旗: 记忆写没写进去、有没有失败,收起时也一眼可见
+  const flag=(cls,t)=>{const f=document.createElement('span');f.className='tc-flag '+cls;f.textContent=t;hd.appendChild(f);};
+  const holds=calls.filter(c=>c.k==='hold');
+  const fails=calls.filter(c=>c.st==='fail').length;
+  const savedN=holds.filter(c=>c.st==='ok').length,queuedN=holds.filter(c=>c.st==='queued').length;
+  if(savedN)flag('ok','· 记忆已写入'+(holds.some(c=>c.old)?'':' '+savedN+' 条'));
+  if(queuedN)flag('queued','· 记忆暂存');
+  if(fails)flag('fail','· '+fails+' 个没成');
+  const ar=document.createElement('span');ar.className='tc-ar';ar.textContent='›';hd.appendChild(ar);
+  box.appendChild(hd);
+  const list=document.createElement('div');list.className='tc-list';
+  for(const g of groups){
+    const worst=g.some(c=>c.st==='fail')?'fail':g.some(c=>c.st==='queued')?'queued':g.some(c=>c.st==='ok')?'ok':'empty';
+    const it=document.createElement('details');it.className='tc-item st-'+worst;
+    const s=document.createElement('summary');
+    const dot=document.createElement('i');dot.className='tc-dot';
+    const b=document.createElement('b');b.textContent=g[0].n;
+    s.appendChild(dot);s.appendChild(b);
+    if(g.length>1){const x=document.createElement('span');x.className='tc-x';x.textContent='×'+g.length;s.appendChild(x);}
+    const br=document.createElement('span');br.className='tc-brief';
+    br.textContent=g.length>1&&new Set(g.map(c=>c.st)).size>1?tcMix(g):tcBrief(g[0]);
+    s.appendChild(br);it.appendChild(s);
+    for(const c of g)it.appendChild(tcBody(c));
+    list.appendChild(it);
+  }
+  box.appendChild(list);
+  return box;
 }
 // 内心OS: 摘出 [os:...] 那句没说出口的
 // 模型偶尔不把它放最末尾(比如表情包压轴),所以全文找,取最后一处显示
@@ -807,7 +942,7 @@ function closeThink(){
 // live=true 是刚说的这句;历史消息不挂语音条,免得翻记录就烧掉语音额度
 function fillAssistant(parts,content,live){
   const {think,sum,rest}=splitThink(content);
-  const {tools,rest:rest2}=splitTools(rest);
+  const {calls,rest:rest2}=splitTools(rest);
   const {text,os}=splitOS(rest2);
   const bub=parts.bub;bub.innerHTML='';
   const stickerOnly=/^\s*\[sticker:[^\]]+\]\s*$/.test(text);
@@ -820,11 +955,8 @@ function fillAssistant(parts,content,live){
     hd.onclick=()=>openThink(think||sum);
     tk.appendChild(hd);bub.appendChild(tk);
   }
-  // 工具标记: 这一轮他真实用到的(记住是否写进记忆库,一眼可见)
-  if(tools&&!stickerOnly){
-    const tu=document.createElement('div');tu.className='tused';tu.textContent=tools;
-    bub.appendChild(tu);
-  }
+  // 工具调用: 这一轮他真实调用过的,折成一行;点开看每次查了什么、拿回什么
+  if(calls.length&&!stickerOnly)bub.appendChild(renderToolCalls(calls));
   const speech=stickerOnly?'':text.replace(/\[sticker:[^\]]+\]/g,' ').trim();
   if(toolOn('voice')&&speech&&live){
     const vb=document.createElement('div');vb.className='vbar';
@@ -1232,7 +1364,7 @@ function showZhSubtitle(text){
 
 async function speakAsync(text){
   // 思考链、工具标记、表情包暗号和心声 [os:...] 不朗读、不进字幕
-  text=String(text||'').replace(/\[tsum\][\s\S]*?\[\/tsum\]/g,' ').replace(/\[think\][\s\S]*?\[\/think\]/g,' ').replace(/\[tools\][\s\S]*?\[\/tools\]/g,' ').replace(/\[sticker:[^\]]+\]/g,' ').replace(/\[os:[\s\S]*?\]/g,' ').trim();
+  text=String(text||'').replace(/\[tsum\][\s\S]*?\[\/tsum\]/g,' ').replace(/\[think\][\s\S]*?\[\/think\]/g,' ').replace(/\[tcalls\][\s\S]*?\[\/tcalls\]/g,' ').replace(/\[tools\][\s\S]*?\[\/tools\]/g,' ').replace(/\[sticker:[^\]]+\]/g,' ').replace(/\[os:[\s\S]*?\]/g,' ').trim();
   if(!text)return;
   speakQueue=splitForTTS(text);
   showZhSubtitle(text);
