@@ -10,49 +10,71 @@
 <title>Bunny Home</title>
 <style>
 :root{
-  --bg:#faf9f5;--bg2:#f5f3ec;--card:#ffffff;--text:#3d3929;--muted:#8b887c;--border:#e7e5da;
+  --bg:#faf9f5;--bg2:#f5f4ed;--card:#ffffff;--text:#3d3929;--muted:#8b887c;--border:#e7e5da;
   --accent:#d97757;--accent-deep:#c15f3c;
   --xiaoke:#e898a4;--xiaoke-deep:#d97f8e;--claude:#7489b4;--claude-deep:#5f76a6;
   --topbar:rgba(250,249,245,.9);--chip:#f0eee5;--r:18px;
   --serif:Georgia,'Songti SC','Noto Serif SC',serif;
-  --my-bub:#d97757;--my-bub-text:#fff;--his-bub:var(--card);--his-bub-text:var(--text);--his-bub-border:var(--border);
-  --shadow:0 1px 2px rgba(61,57,41,.04),0 3px 10px rgba(61,57,41,.05)
+  --ui:-apple-system,BlinkMacSystemFont,'PingFang SC','HarmonyOS Sans SC','MiSans','Segoe UI','Noto Sans SC',sans-serif;
+  /* 他说的话: 西文用衬线,中文用苹方 —— 读起来像一封信 */
+  --reply-font:Georgia,'PingFang SC','HarmonyOS Sans SC','Noto Sans SC',serif;
+  --ubub:#efebe1;--ubub-text:#3d3929;
+  --my-bub:var(--ubub);--my-bub-text:var(--ubub-text);--his-bub:var(--card);--his-bub-text:var(--text);--his-bub-border:var(--border);
+  --shadow:0 1px 2px rgba(61,57,41,.04),0 3px 10px rgba(61,57,41,.05);
+  /* 毛玻璃 (iPhone 那种半透明磨砂) */
+  --glass:rgba(250,249,245,.72);--glass-card:rgba(255,255,255,.66);
+  --glass-edge:rgba(255,255,255,.65);--glass-line:rgba(61,57,41,.08);
+  --glass-shadow:0 1px 0 rgba(255,255,255,.7) inset,0 8px 30px rgba(61,57,41,.09);
+  --blur:blur(22px) saturate(180%)
 }
 @media(prefers-color-scheme:dark){:root{
-  --bg:#262624;--bg2:#21201e;--card:#30302e;--text:#eceae2;--muted:#a3a094;--border:#3e3d38;
-  --topbar:rgba(38,38,36,.9);--chip:#3a3936;
-  --shadow:0 1px 2px rgba(0,0,0,.25),0 3px 10px rgba(0,0,0,.25)
+  --bg:#262624;--bg2:#1f1e1d;--card:#30302e;--text:#eceae2;--muted:#a3a094;--border:#3e3d38;
+  --topbar:rgba(38,38,36,.9);--chip:#3a3936;--ubub:#141413;--ubub-text:#eceae2;
+  --shadow:0 1px 2px rgba(0,0,0,.25),0 3px 10px rgba(0,0,0,.25);
+  --glass:rgba(38,38,36,.66);--glass-card:rgba(52,52,49,.6);
+  --glass-edge:rgba(255,255,255,.09);--glass-line:rgba(255,255,255,.07);
+  --glass-shadow:0 1px 0 rgba(255,255,255,.06) inset,0 8px 30px rgba(0,0,0,.35)
 }}
 *{margin:0;padding:0;box-sizing:border-box}
-body{font-family:-apple-system,'PingFang SC','HarmonyOS Sans SC','MiSans',BlinkMacSystemFont,'Segoe UI','Noto Sans SC',sans-serif;background:var(--bg);color:var(--text);height:100vh;height:100dvh;overflow:hidden;overscroll-behavior:none;-webkit-text-size-adjust:100%;text-size-adjust:100%}
-/* 整页跟着 Safari 的可见区域走: 键盘弹起时高度变成键盘上方那一块,顶栏不会被推出屏幕 (见底部 fitViewport) */
+body{font-family:var(--ui);background:var(--bg);color:var(--text);height:100vh;height:100dvh;overflow:hidden;overscroll-behavior:none;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+button{font-family:inherit;color:inherit}
+.glass{background:var(--glass-card);backdrop-filter:var(--blur);-webkit-backdrop-filter:var(--blur);border:1px solid var(--glass-edge);box-shadow:var(--glass-shadow)}
+/* 整页跟着 Safari 的可见区域走: 键盘弹起时高度变成键盘上方那一块,顶栏不会被推出屏幕 (见底部 fitViewport)
+   顶栏和输入框浮在消息上面,消息从它们底下滑过去 (毛玻璃) */
 .app{position:fixed;left:0;right:0;top:var(--app-top,0px);height:100vh;height:var(--app-h,100dvh);display:flex;flex-direction:column;background:var(--chat-bg,var(--bg))}
-.topbar{background:var(--topbar);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--border);padding:calc(8px + env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) 8px max(12px,env(safe-area-inset-left));display:flex;align-items:center;justify-content:space-between;flex-shrink:0}
-.topbar h1{font-family:var(--serif);font-size:17px;font-weight:500;letter-spacing:.4px}
-.topbar .actions{display:flex;align-items:center;gap:6px}
+.topbar{position:absolute;top:0;left:0;right:0;z-index:6;background:var(--glass);backdrop-filter:var(--blur);-webkit-backdrop-filter:var(--blur);border-bottom:1px solid var(--glass-line);padding:calc(6px + env(safe-area-inset-top)) max(8px,env(safe-area-inset-right)) 6px max(8px,env(safe-area-inset-left));display:flex;align-items:center;gap:6px}
+.topbar h1{flex:1;min-width:0;text-align:center;font-size:15.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 4px}
+.ibtn{width:38px;height:38px;border-radius:12px;border:none;background:transparent;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;position:relative;color:var(--text);transition:background .15s,transform .15s}
+.ibtn:hover{background:var(--chip)}
+.ibtn:active{transform:scale(.92)}
+.ibtn svg,.sb-row svg,.cbtn svg,.sendbtn svg,.acts svg,.tobottom svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.ibtn .dot,.sb-row .dot{position:absolute;top:7px;right:7px;width:8px;height:8px;border-radius:50%;background:#e0524d;display:none}
+.ibtn .dot.show,.sb-row .dot.show{display:block}
 .txt-btn{padding:7px 12px;border-radius:10px;border:none;font-size:13.5px;cursor:pointer;background:transparent;color:var(--text);font-family:inherit;transition:background .15s,transform .15s;white-space:nowrap}
 .txt-btn:hover{background:var(--chip)}
 .txt-btn:active{transform:scale(.96)}
-.msgs{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:16px max(12px,env(safe-area-inset-right)) 16px max(12px,env(safe-area-inset-left));display:flex;flex-direction:column;gap:12px;width:100%;max-width:820px;margin:0 auto}
+.msgs{--padx:max(16px,calc((100% - 768px) / 2));flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:calc(var(--top-h,56px) + 14px) max(var(--padx),env(safe-area-inset-right)) calc(var(--composer-h,120px) + 18px) max(var(--padx),env(safe-area-inset-left));display:flex;flex-direction:column;gap:16px;width:100%}
 .msgs::-webkit-scrollbar{width:5px}
 .msgs::-webkit-scrollbar-thumb{background:var(--border);border-radius:3px}
-.empty{text-align:center;color:var(--muted);font-size:15px;font-family:var(--serif);padding:96px 0 48px;display:flex;align-items:center;justify-content:center;gap:10px;letter-spacing:.5px}
-.empty svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round;opacity:.75}
+.empty{flex:1;text-align:center;color:var(--text);opacity:.82;font-size:24px;font-family:var(--reply-font);padding:40px 0;display:flex;align-items:center;justify-content:center;gap:12px;letter-spacing:.5px}
+.empty svg{width:22px;height:22px;fill:none;stroke:var(--accent);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
 
-/* ═══ 微信式行布局: 头像列 + 气泡 ═══ */
+/* ═══ 行布局: 你的话在右边的浅色块里;他的话铺开、不套气泡 (Claude 式) ═══ */
+/* 在装扮里给他挑了气泡色,就还是气泡 */
 .row{display:flex;gap:10px;animation:fadeUp .28s ease both}
 @keyframes fadeUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 .row.user{flex-direction:row-reverse}
-.avatar{width:38px;height:38px;border-radius:10px;color:#fff;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:22px;background:var(--card);border:1px solid var(--border);background-size:cover;background-position:center;box-shadow:var(--shadow);overflow:hidden}
-/* 没上传头像时的默认头像: 一个小人剪影,他蓝、你橙 */
-.avatar.dflt{border:none;box-shadow:none;background:var(--claude)}
-.avatar.user.dflt{background:var(--accent)}
-.avatar.dflt svg{width:22px;height:22px;fill:currentColor;opacity:.92}
-.bwrap{max-width:76%;display:flex;flex-direction:column;gap:5px;align-items:flex-start}
+/* 头像: 只有上传了图片才显示 */
+.avatar{display:none;width:30px;height:30px;border-radius:50%;flex-shrink:0;background:var(--card) center/cover;border:1px solid var(--border);overflow:hidden}
+.avatar.has-img{display:block}
+.bwrap{max-width:82%;min-width:0;display:flex;flex-direction:column;gap:6px;align-items:flex-start}
 .row.user .bwrap{align-items:flex-end}
-.bubble{padding:9px 13px;border-radius:18px;font-size:15.5px;line-height:1.6;white-space:pre-wrap;word-break:break-word;box-shadow:var(--shadow);max-width:100%}
-.bubble.assistant{background:var(--his-bub);color:var(--his-bub-text);border:1px solid var(--his-bub-border);border-bottom-left-radius:6px}
-.bubble.user{background:var(--my-bub);color:var(--my-bub-text);border-bottom-right-radius:6px}
+body.his-flat .row.assistant .bwrap{max-width:100%;flex:1}
+.bubble{padding:9px 14px;border-radius:18px;font-size:15.5px;line-height:1.65;white-space:pre-wrap;word-break:break-word;max-width:100%}
+.bubble.assistant{background:var(--his-bub);color:var(--his-bub-text);border:1px solid var(--his-bub-border);box-shadow:var(--shadow)}
+body.his-flat .bubble.assistant{background:none;border:none;box-shadow:none;padding:2px 0;border-radius:0;font-family:var(--reply-font);font-size:16.5px;line-height:1.75;width:100%}
+.bubble.user{background:var(--my-bub);color:var(--my-bub-text)}
+.bubble.sticker-only{background:transparent !important;border:none !important;box-shadow:none !important;padding:2px;font-family:inherit}
 .bubble.sticker-only{background:transparent !important;border:none !important;box-shadow:none;padding:2px;font-family:inherit}
 .sendfail{display:flex;align-items:center;gap:8px;padding:0 3px;font-size:12px;color:#e0524d}
 .sendfail button{border:1px solid currentColor;background:transparent;color:inherit;border-radius:10px;padding:2px 11px;font-size:12px;font-family:inherit;cursor:pointer}
@@ -80,7 +102,22 @@ body{font-family:-apple-system,'PingFang SC','HarmonyOS Sans SC','MiSans',BlinkM
 body.hide-os .os{display:none}
 
 /* 译 按钮 + 译文卡 */
-.meta{display:flex;gap:8px;padding:0 3px}
+/* 回复下面一排小按钮: 复制 / 重新生成 / 译;你的话下面: 复制 / 改一改 */
+.acts{display:flex;align-items:center;gap:2px;margin-left:-6px;min-height:28px}
+.row.user .acts{margin-left:0;margin-right:-4px;opacity:0;transition:opacity .15s}
+.row.user:hover .acts,.row.user.last .acts{opacity:1}
+@media(hover:none){.row.user .acts{display:none}.row.user.last .acts{display:flex}}
+.abtn2{height:28px;min-width:28px;padding:0 6px;border-radius:8px;border:none;background:transparent;color:var(--muted);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:4px;font-size:12px;transition:background .15s,color .15s}
+.abtn2:hover{background:var(--chip);color:var(--text)}
+.abtn2:active{transform:scale(.92)}
+.abtn2 svg{width:16px;height:16px}
+.abtn2.done{color:#5c8a5c}
+/* 改一改: 原地变成编辑框 */
+.edit-box{width:min(560px,100%);border-radius:18px;padding:10px 12px;background:var(--card);border:1px solid var(--border)}
+.edit-box textarea{width:100%;border:none;outline:none;resize:none;background:transparent;color:var(--text);font:inherit;font-size:16px;line-height:1.6;min-height:48px;max-height:240px}
+.edit-box .eb-bar{display:flex;justify-content:flex-end;gap:8px;margin-top:6px}
+.edit-box button{border:1px solid var(--border);background:transparent;border-radius:10px;padding:5px 14px;font-size:13px;cursor:pointer}
+.edit-box button.go{background:var(--accent);border-color:var(--accent);color:#fff}
 .tbtn{font-size:11.5px;color:var(--muted);border:1px solid var(--border);border-radius:9px;padding:1px 9px;cursor:pointer;user-select:none;-webkit-user-select:none;background:transparent;transition:color .15s,border-color .15s}
 .tbtn:hover{color:var(--accent);border-color:var(--accent)}
 .tbtn:active{opacity:.6}
@@ -88,28 +125,40 @@ body.hide-os .os{display:none}
 .tout.show{display:block}
 .tout .tout-os{margin-top:6px;padding-top:6px;border-top:1px dashed var(--border);opacity:.55;font-size:12.5px}
 
-/* ═══ 输入栏: 一行 [+] [输入框] [发送],贴底 (微信式) ═══ */
-/* 底下有 tab 栏时安全区由 tab 栏垫;打字时 tab 栏收起,键盘顶着输入栏 */
-.input{position:relative;padding:8px max(10px,env(safe-area-inset-right)) 8px max(10px,env(safe-area-inset-left));background:var(--topbar);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-top:1px solid var(--border);display:flex;flex-shrink:0}
-.composer{width:100%;max-width:788px;margin:0 auto;display:flex;align-items:flex-end;gap:8px}
-.input textarea{flex:1;min-width:0;min-height:40px;padding:8px 14px;border:1px solid var(--border);border-radius:20px;font-size:16px;resize:none;outline:none;background:var(--card);color:var(--text);font-family:inherit;max-height:120px;line-height:22px;transition:border-color .2s;-webkit-appearance:none;appearance:none}
-.input textarea:focus{border-color:color-mix(in srgb,var(--accent) 55%,var(--border))}
+/* ═══ 输入框: 一张浮着的毛玻璃卡片,上面打字,下面一排 [+] … [麦克风] [发送/语音] ═══ */
+.input{position:absolute;left:0;right:0;bottom:0;z-index:6;padding:8px max(10px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));pointer-events:none}
+.input>*{pointer-events:auto}
+.cwrap{position:relative;width:100%;max-width:768px;margin:0 auto}
+.cwrap>*{pointer-events:auto}
+.composer{position:relative;width:100%;border-radius:24px;padding:10px 10px 8px 14px;display:flex;flex-direction:column;gap:4px;transition:border-color .2s}
+.composer:focus-within{border-color:color-mix(in srgb,var(--accent) 35%,var(--glass-edge))}
+.input textarea{width:100%;min-height:26px;padding:3px 2px;border:none;font-size:16px;resize:none;outline:none;background:transparent;color:var(--text);font-family:inherit;max-height:200px;line-height:24px;-webkit-appearance:none;appearance:none}
 .input textarea::placeholder{color:var(--muted)}
-/* 底部 tab: 消息/动态/小屋/游戏。打字时收起,别跟键盘打架 */
-.tabbar{display:flex;background:var(--topbar);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-top:1px solid var(--border);padding:6px 0 calc(6px + env(safe-area-inset-bottom));flex-shrink:0}
-.tabbar a{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;text-decoration:none;color:var(--muted);font-size:10.5px;letter-spacing:.5px;position:relative}
-.tabbar a svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
-.tabbar a.on{color:var(--accent)}
-.tabbar a .dot{position:absolute;top:-1px;right:calc(50% - 16px);width:8px;height:8px;border-radius:50%;background:#e0524d;display:none}
-.tabbar a .dot.show{display:block}
-body.kb .tabbar{display:none}
-.input .sendbtn{height:40px;padding:0 16px;background:var(--accent);color:#fff;border:none;border-radius:20px;font-size:14.5px;font-weight:600;cursor:pointer;font-family:inherit;transition:transform .15s,background .2s;flex-shrink:0}
-.input .sendbtn:hover{background:var(--accent-deep)}.input .sendbtn:active{transform:scale(.95)}
-.plus-btn{width:40px;height:40px;border-radius:50%;border:1px solid var(--border);background:transparent;font-size:21px;line-height:1;cursor:pointer;flex-shrink:0;transition:background .15s,transform .15s;color:var(--muted);display:flex;align-items:center;justify-content:center;padding:0}
-.plus-btn:hover{background:var(--chip)}
-.plus-btn:active{transform:scale(.92)}
-/* + 弹出面板 (微信式) */
-.plus-panel{display:none;position:absolute;left:max(10px,env(safe-area-inset-left));bottom:calc(100% + 8px);background:var(--card);border:1px solid var(--border);border-radius:14px;box-shadow:0 6px 24px rgba(61,57,41,.12);padding:6px;z-index:12;min-width:140px}
+.cbar{display:flex;align-items:center;gap:6px}
+.cbar .cgap{flex:1}
+.cbtn{width:34px;height:34px;border-radius:50%;border:1px solid var(--border);background:transparent;cursor:pointer;display:flex;align-items:center;justify-content:center;color:var(--muted);flex-shrink:0;transition:background .15s,transform .15s,color .15s;padding:0}
+.cbtn.bare{border-color:transparent}
+.cbtn:hover{background:var(--chip);color:var(--text)}
+.cbtn:active{transform:scale(.9)}
+.cbtn.on{color:#fff;background:#e0524d;border-color:#e0524d;animation:micPulse 1.4s ease-in-out infinite}
+@keyframes micPulse{0%,100%{box-shadow:0 0 0 0 rgba(224,82,77,.45)}50%{box-shadow:0 0 0 6px rgba(224,82,77,0)}}
+.input .sendbtn{width:34px;height:34px;padding:0;background:var(--accent);color:#fff;border:none;border-radius:11px;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:transform .15s,background .2s;flex-shrink:0}
+.input .sendbtn svg{stroke-width:2.1}
+.input .sendbtn:hover{background:var(--accent-deep)}.input .sendbtn:active{transform:scale(.9)}
+.sendbtn .i-voice,.sendbtn .i-stop{display:none}
+/* 空着的时候: 发送键变成「语音对话」 */
+.sendbtn.voice{background:var(--text);color:var(--bg);border-radius:50%}
+.input .sendbtn.voice:hover{background:var(--text);opacity:.85}
+.sendbtn.voice .i-send{display:none}.sendbtn.voice .i-voice{display:block}
+.sendbtn.stop .i-send,.sendbtn.stop .i-voice{display:none}.sendbtn.stop .i-stop{display:block}
+.sendbtn.stop{background:var(--text);color:var(--bg)}
+.input .sendbtn.stop:hover{background:var(--text);opacity:.85}
+.sendbtn .i-stop{fill:currentColor;stroke:none;width:12px;height:12px}
+/* 往上翻了很多,出一个回到最新的小圆钮 */
+.tobottom{position:absolute;left:50%;bottom:calc(100% + 2px);transform:translate(-50%,8px);opacity:0;pointer-events:none;width:34px;height:34px;border-radius:50%;cursor:pointer;display:flex;align-items:center;justify-content:center;color:var(--text);transition:opacity .2s,transform .2s;padding:0}
+.tobottom.show{opacity:1;transform:translate(-50%,0);pointer-events:auto}
+/* + 弹出面板 */
+.plus-panel{display:none;position:absolute;left:0;bottom:calc(100% + 8px);border-radius:16px;padding:6px;z-index:12;min-width:150px}
 .plus-panel.show{display:block}
 .plus-item{padding:11px 16px;border-radius:10px;font-size:14px;cursor:pointer;color:var(--text)}
 .plus-item:hover{background:var(--chip)}
@@ -119,21 +168,19 @@ body.kb .tabbar{display:none}
 .typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}
 @keyframes bounce{0%,60%,100%{transform:none;opacity:.35}30%{transform:translateY(-4px);opacity:1}}
 
-/* 思考弹窗 */
-/* 思考卡片: 从页面底端拉出来 (和其他抽屉同款) */
-.think-sheet-bd{padding:10px 2px 4px;color:var(--muted);font-size:13.5px;line-height:1.8;white-space:pre-wrap;word-break:break-word}
 
 /* Stickers */
-.stk-panel{display:none;position:absolute;left:12px;right:12px;bottom:calc(100% + 8px);max-width:788px;margin:0 auto;max-height:272px;overflow-y:auto;overscroll-behavior:contain;background:var(--card);border:1px solid var(--border);border-radius:16px;box-shadow:var(--shadow);padding:10px;z-index:10;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:8px}
+.stk-panel{display:none;position:absolute;left:0;right:0;bottom:calc(100% + 8px);max-height:272px;overflow-y:auto;overscroll-behavior:contain;border-radius:18px;padding:10px;z-index:10;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:8px}
 .stk-panel.show{display:grid}
 .stk-panel img{width:100%;aspect-ratio:1;object-fit:contain;cursor:pointer;border-radius:8px;transition:transform .12s}
 .stk-panel img:active{transform:scale(.9)}
 
 /* ═══ 装扮抽屉 ═══ */
-.drawer-mask{display:none;position:fixed;inset:0;background:rgba(0,0,0,.25);z-index:39}
+.drawer-mask{display:none;position:fixed;inset:0;background:rgba(0,0,0,.22);z-index:39}
 .drawer-mask.show{display:block}
-.drawer{position:fixed;left:0;right:0;bottom:0;max-height:74vh;max-height:74dvh;overflow-y:auto;overscroll-behavior:contain;background:var(--card);border-radius:20px 20px 0 0;border:1px solid var(--border);box-shadow:0 -8px 30px rgba(0,0,0,.18);z-index:40;padding:16px 18px calc(22px + env(safe-area-inset-bottom));transform:translateY(105%);transition:transform .3s ease}
+.drawer{position:fixed;left:0;right:0;bottom:0;max-height:74vh;max-height:74dvh;overflow-y:auto;overscroll-behavior:contain;background:var(--glass);backdrop-filter:var(--blur);-webkit-backdrop-filter:var(--blur);border-radius:22px 22px 0 0;border:1px solid var(--glass-edge);box-shadow:0 1px 0 var(--glass-edge) inset,0 -8px 30px rgba(0,0,0,.16);z-index:40;padding:16px 18px calc(22px + env(safe-area-inset-bottom));transform:translateY(105%);transition:transform .3s ease}
 .drawer.show{transform:none}
+@media(min-width:700px){.drawer{left:50%;right:auto;width:560px;transform:translate(-50%,105%)}.drawer.show{transform:translate(-50%,0)}}
 .drawer .dtitle{font-family:var(--serif);font-size:16px;font-weight:600;text-align:center;padding-bottom:4px}
 .drawer h3{font-size:12.5px;color:var(--muted);margin:15px 0 8px;font-weight:600;letter-spacing:.5px}
 .swatches{display:flex;gap:9px;flex-wrap:wrap;align-items:center}
@@ -153,25 +200,40 @@ body.kb .tabbar{display:none}
 .tg input:checked+i{background:var(--accent)}
 .tg input:checked+i::after{transform:translateX(19px)}
 
-/* ═══ 右侧拉框 ═══ */
-.side{position:fixed;top:0;right:0;bottom:0;width:min(320px,84vw);background:var(--card);border-left:1px solid var(--border);box-shadow:-8px 0 30px rgba(0,0,0,.12);z-index:40;padding:calc(20px + env(safe-area-inset-top)) 18px calc(20px + env(safe-area-inset-bottom));transform:translateX(105%);transition:transform .3s ease;overflow-y:auto;overscroll-behavior:contain}
+/* ═══ 侧边栏: 新对话 / 各个房间 / 最近的对话 / 小工具。电脑上常驻左边,手机上点 ≡ 滑出来 ═══ */
+.side{position:fixed;top:0;left:0;bottom:0;width:min(300px,84vw);z-index:40;display:flex;flex-direction:column;background:var(--glass);backdrop-filter:var(--blur);-webkit-backdrop-filter:var(--blur);border-right:1px solid var(--glass-line);box-shadow:8px 0 30px rgba(0,0,0,.12);padding:calc(10px + env(safe-area-inset-top)) 10px calc(10px + env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));transform:translateX(-105%);transition:transform .3s ease}
 .side.show{transform:none}
-.side .stitle{font-family:var(--serif);font-size:17px;font-weight:600;padding:2px 4px 14px;border-bottom:1px solid var(--border);margin-bottom:8px}
-.side-item{padding:13px 10px;border-radius:12px;font-size:14.5px;cursor:pointer;color:var(--text)}
-.side-item:hover{background:var(--chip)}
-.side-item:active{opacity:.7}
-.side-sec{font-size:12.5px;color:var(--muted);margin:16px 6px 6px;font-weight:600;letter-spacing:.5px}
-/* 左侧: 会话列表(和官端一样,随时切回任何一段对话) */
-.side.lside{left:0;right:auto;border-left:none;border-right:1px solid var(--border);box-shadow:8px 0 30px rgba(0,0,0,.12);transform:translateX(-105%)}
-.side.lside.show{transform:none}
-.sess-new{display:flex;align-items:center;justify-content:center;gap:8px;padding:12px 10px;border-radius:12px;cursor:pointer;font-size:14px;color:var(--accent);border:1px dashed color-mix(in srgb,var(--accent) 45%,var(--border));margin-bottom:10px}
-.sess-new:active{opacity:.7}
-.sess-item{display:flex;align-items:center;gap:8px;padding:12px 10px;border-radius:12px;cursor:pointer}
-.sess-item:hover,.sess-item.on{background:var(--chip)}
+.sb-head{display:flex;align-items:center;justify-content:space-between;padding:2px 4px 8px 8px}
+.side .stitle{font-family:var(--serif);font-size:18px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sb-row{display:flex;align-items:center;gap:10px;width:100%;padding:9px 10px;border-radius:10px;border:none;background:transparent;font-size:14.5px;cursor:pointer;color:var(--text);text-decoration:none;text-align:left;position:relative}
+.sb-row:hover{background:var(--chip)}
+.sb-row:active{opacity:.7}
+.sb-row svg{width:18px;height:18px;opacity:.85;flex-shrink:0}
+.sb-row .dot{position:static;margin-left:auto}
+.sb-new{color:var(--accent);font-weight:600}
+.sb-new .sb-ic{width:22px;height:22px;border-radius:50%;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:center;margin-left:-2px}
+.sb-new .sb-ic svg{width:14px;height:14px;opacity:1;stroke-width:2.4}
+.sb-list{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;margin:8px -4px 0;padding:0 4px;border-top:1px solid var(--glass-line)}
+.sb-grp{font-size:12px;color:var(--muted);margin:14px 10px 4px;font-weight:600;letter-spacing:.3px}
+.sess-item{display:flex;align-items:center;gap:6px;padding:8px 6px 8px 10px;border-radius:10px;cursor:pointer}
+.sess-item:hover{background:var(--chip)}
+.sess-item.on{background:color-mix(in srgb,var(--text) 8%,transparent)}
 .sess-item .sn{flex:1;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sess-item .st{font-size:11px;color:var(--muted);white-space:nowrap}
-.sess-item .sx{border:none;background:none;color:var(--muted);cursor:pointer;font-size:12px;padding:3px 7px;border-radius:6px}
+.sess-item .sx{border:none;background:none;color:var(--muted);cursor:pointer;font-size:12px;padding:3px 7px;border-radius:6px;opacity:0}
+.sess-item:hover .sx,.sess-item.on .sx{opacity:1}
+@media(hover:none){.sess-item .st{display:none}.sess-item.on .sx{opacity:1}}
 .sess-item .sx:hover{color:#e0524d;background:var(--bg2)}
+.sb-foot{display:grid;grid-template-columns:1fr 1fr;gap:2px;border-top:1px solid var(--glass-line);padding-top:8px;margin-top:6px}
+.sb-foot .sb-row{font-size:13px;padding:8px 8px;gap:7px}
+.sb-foot .sb-row svg{width:16px;height:16px}
+/* 电脑: 侧边栏常驻,聊天区让出 260px */
+@media(min-width:900px){
+  .app{left:260px}
+  .side{width:260px;transform:none;transition:none;box-shadow:none;background:var(--bg2);backdrop-filter:none;-webkit-backdrop-filter:none;border-right:1px solid var(--border)}
+  #sessMask{display:none !important}
+  .menu-btn,.sb-close{visibility:hidden}
+}
 .tool-hd{cursor:pointer;display:flex;justify-content:space-between;align-items:center;padding:6px;margin:10px 0 2px;border-radius:10px}
 .tool-hd:hover{background:var(--chip)}
 .tool-hd span{font-weight:400;font-size:11.5px}
@@ -179,23 +241,29 @@ body.kb .tabbar{display:none}
 .tg.tg-sm i::after{width:16px;height:16px}
 .tg.tg-sm input:checked+i::after{transform:translateX(16px)}
 .tool-row{display:flex;align-items:center;gap:8px;padding:8px 10px;font-size:13px}
-/* 思考链: 小结露在外面(clamp 三行),点开是弹窗;没小结的旧消息显示"他想了想" */
-.think{margin:2px 0 8px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans SC',sans-serif}
-.think-hd{display:inline-block;font-size:12px;color:var(--muted);cursor:pointer;padding:3px 11px;border:1px solid var(--border);border-radius:11px;user-select:none;-webkit-user-select:none;transition:color .15s,border-color .15s}
-.think-hd:hover{color:var(--accent);border-color:var(--accent)}
-.think-hd.has-sum{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;border:none;border-left:2px solid var(--border);border-radius:0;padding:1px 2px 1px 10px;font-size:12.5px;line-height:1.65}
-.think-hd.has-sum:hover{border-color:var(--accent)}
-/* 本轮的工具调用: 整组折成一行,点开是每次调用一行,再点某一行看查了什么、拿回了什么 */
-.tc{margin:1px 0 8px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans SC',sans-serif;font-size:12px;color:var(--muted)}
+/* 思考链: 回复上方一行「思考了 N 秒 ›」(有小结就显示小结),点一下原地展开 */
+.think{margin:0 0 10px;font-family:var(--ui);font-size:13.5px;color:var(--muted);white-space:normal}
+.think>summary{list-style:none;display:inline-flex;align-items:center;gap:6px;max-width:100%;cursor:pointer;padding:3px 0;user-select:none;-webkit-user-select:none;transition:color .15s}
+.think>summary::-webkit-details-marker{display:none}
+.think>summary:hover{color:var(--text)}
+.think svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+.think .tk-l{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.think .tk-s{flex-shrink:0;opacity:.75;white-space:nowrap}
+.think .tk-ar{flex-shrink:0;transition:transform .15s;opacity:.7}
+.think[open] .tk-ar{transform:rotate(90deg)}
+.think-bd{margin:6px 0 4px;padding:2px 0 2px 14px;border-left:2px solid var(--border);white-space:pre-wrap;word-break:break-word;line-height:1.75;font-size:13.5px}
+/* 本轮的工具调用: 一张浅色小卡,收着是一行,点开是每次调用一行,再点某一行看查了什么、拿回了什么 */
+.tc{margin:0 0 10px;font-family:var(--ui);font-size:13px;color:var(--muted);border:1px solid var(--border);border-radius:12px;background:color-mix(in srgb,var(--card) 55%,transparent);white-space:normal;overflow:hidden}
 .tc summary{list-style:none;cursor:pointer;user-select:none;-webkit-user-select:none}
 .tc summary::-webkit-details-marker{display:none}
-.tc-hd{display:inline-flex;align-items:center;gap:6px;max-width:100%;padding:3px 10px;border:1px solid var(--border);border-radius:11px;transition:color .15s,border-color .15s}
-.tc-hd:hover{color:var(--accent);border-color:var(--accent)}
+.tc-hd{display:flex;align-items:center;gap:7px;padding:8px 12px;transition:color .15s,background .15s}
+.tc-hd:hover{color:var(--text);background:color-mix(in srgb,var(--text) 4%,transparent)}
+.tc-hd .tc-ic{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
 .tc-hd .tc-sum{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
-.tc-ar{flex-shrink:0;display:inline-block;transition:transform .15s;opacity:.7}
+.tc-ar{flex-shrink:0;display:inline-block;transition:transform .15s;opacity:.7;margin-left:auto}
 .tc[open]>.tc-hd .tc-ar{transform:rotate(90deg)}
-.tc-flag{flex-shrink:0;font-size:11px;white-space:nowrap}
-.tc-list{margin-top:6px;border-left:2px solid var(--border);padding-left:8px;display:flex;flex-direction:column;gap:1px}
+.tc-flag{flex-shrink:0;font-size:11.5px;white-space:nowrap}
+.tc-list{border-top:1px solid var(--border);padding:6px;display:flex;flex-direction:column;gap:1px}
 .tc-item>summary{display:flex;align-items:center;gap:7px;padding:4px 6px;border-radius:8px;line-height:1.5}
 .tc-item>summary:hover{background:var(--chip)}
 .tc-item[open]>summary{background:var(--chip)}
@@ -286,53 +354,57 @@ body.kb .tabbar{display:none}
 </head>
 <body>
 <div class="app" id="app">
-  <header class="topbar">
-    <button class="txt-btn" onclick="toggleSess()">对话</button>
+  <header class="topbar" id="topbar">
+    <button class="ibtn menu-btn" onclick="toggleSess()" aria-label="对话和房间"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></svg><span class="dot" id="mdot"></span></button>
     <h1 id="title">Bunny Home</h1>
-    <div class="actions">
-      <button class="txt-btn" onclick="toggleSide()">菜单</button>
-    </div>
+    <button class="ibtn" onclick="newSession()" aria-label="新对话"><svg viewBox="0 0 24 24"><path d="M12 20h8"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
   </header>
   <main class="msgs" id="msgs">
     <div class="empty" id="welcome"><svg viewBox="0 0 24 24"><path d="M12 3.5l2.1 5 5.4.4-4.1 3.6 1.2 5.3L12 15l-4.6 2.8 1.2-5.3-4.1-3.6 5.4-.4z"/></svg><span>嘉嘉在等你</span><svg viewBox="0 0 24 24"><path d="M12 20s-7-4.6-7-9.8C5 7.3 7 5.5 9.3 5.5c1.2 0 2.1.6 2.7 1.5.6-.9 1.5-1.5 2.7-1.5C17 5.5 19 7.3 19 10.2 19 15.4 12 20 12 20z"/></svg></div>
   </main>
   <input type="file" id="chatImgInp" accept="image/*" style="display:none">
-  <footer class="input">
-  <div class="stk-panel" id="stkpanel"></div>
-  <div class="plus-panel" id="pluspanel">
-    <div class="plus-item" onclick="togglePlus();document.getElementById('chatImgInp').click()">图片</div>
-    <div class="plus-item" onclick="togglePlus();toggleStickers()">表情包</div>
-    <div class="plus-item" onclick="togglePlus();toggleCall()">语音通话</div>
-    <div class="plus-item" onclick="togglePlus();toggleTools()">他的工具箱</div>
-  </div>
-    <div class="composer">
-      <button class="plus-btn" id="plusBtn" onclick="togglePlus()" aria-label="更多">+</button>
-      <textarea id="inp" placeholder="说点什么…" rows="1" enterkeyhint="enter"></textarea>
-      <button class="sendbtn" id="sendbtn" onclick="send()">发送</button>
+  <footer class="input" id="footer">
+    <div class="cwrap">
+      <div class="stk-panel glass" id="stkpanel"></div>
+      <button class="tobottom glass" id="toBottom" onclick="scrollBottom()" aria-label="回到最新"><svg viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></svg></button>
+      <div class="plus-panel glass" id="pluspanel">
+        <div class="plus-item" onclick="togglePlus();document.getElementById('chatImgInp').click()">图片</div>
+        <div class="plus-item" onclick="togglePlus();toggleStickers()">表情包</div>
+        <div class="plus-item" onclick="togglePlus();toggleCall()">语音通话</div>
+        <div class="plus-item" onclick="togglePlus();toggleTools()">他的工具箱</div>
+      </div>
+    <div class="composer glass">
+      <textarea id="inp" placeholder="和他说点什么…" rows="1" enterkeyhint="enter"></textarea>
+      <div class="cbar">
+        <button class="cbtn" id="plusBtn" onclick="togglePlus()" aria-label="更多"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+        <span class="cgap"></span>
+        <button class="cbtn bare" id="micBtn" onclick="toggleDictate()" aria-label="语音输入"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></button>
+        <button class="sendbtn voice" id="sendbtn" onclick="sendOrCall()" aria-label="语音对话"><svg class="i-send" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg><svg class="i-voice" viewBox="0 0 24 24"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/></svg><svg class="i-stop" viewBox="0 0 12 12"><rect width="12" height="12" rx="2"/></svg></button>
+      </div>
+    </div>
     </div>
   </footer>
-  <nav class="tabbar" id="tabbar">
-    <a class="on" href="/"><svg viewBox="0 0 24 24"><path d="M21 7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h1v4l5-4h8a2 2 0 0 0 2-2z"/></svg>消息</a>
-    <a href="/moments.html"><svg viewBox="0 0 24 24"><path d="M12 21v-8"/><path d="M12 13c0-4 3-6.5 7.5-6.5 0 4.5-3 6.5-7.5 6.5z"/><path d="M12 13c0-3-2.2-5-5.8-5 0 3.4 2.2 5 5.8 5z"/></svg>动态<span class="dot" id="mdot"></span></a>
-    <a href="/house.html"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7"/><path d="M6 9.5V19h12V9.5"/><path d="M10 19v-5h4v5"/></svg>小屋</a>
-    <a href="/games.html"><svg viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="9" rx="4.5"/><path d="M8 10.8v3.4M6.3 12.5h3.4"/><path d="M15.6 11.3h.01M18 13.6h.01"/></svg>游戏</a>
-  </nav>
 </div>
 
-<!-- 左侧: 会话列表 -->
-<div class="drawer-mask" id="sessMask" onclick="toggleSess()"></div>
-<aside class="side lside" id="sessSide">
-  <div class="stitle">你们的对话</div>
-  <div class="sess-new" onclick="newSession()">＋ 开个新话头</div>
-  <div id="sessList"></div>
-</aside>
-
-<!-- 右侧拉框 -->
-<div class="drawer-mask" id="sideMask" onclick="toggleSide()"></div>
-<aside class="side" id="side">
-  <div class="stitle" id="sideTitle">Bunny Home</div>
-  <div class="side-item" onclick="toggleSide();toggleDrawer()">装扮小家</div>
-  <div class="side-item" onclick="toggleSide();toggleCall()">语音通话</div>
+<!-- 侧边栏: 新对话 / 房间 / 最近的对话 / 小工具 -->
+<div class="drawer-mask" id="sessMask" onclick="closeSess()"></div>
+<aside class="side" id="sessSide">
+  <div class="sb-head">
+    <div class="stitle" id="sideTitle">Bunny Home</div>
+    <button class="ibtn sb-close" onclick="closeSess()" aria-label="收起"><svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M9.5 4.5v15"/></svg></button>
+  </div>
+  <button class="sb-row sb-new" onclick="newSession()"><span class="sb-ic"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span>新对话</button>
+  <a class="sb-row" href="/moments.html"><svg viewBox="0 0 24 24"><path d="M12 21v-8"/><path d="M12 13c0-4 3-6.5 7.5-6.5 0 4.5-3 6.5-7.5 6.5z"/><path d="M12 13c0-3-2.2-5-5.8-5 0 3.4 2.2 5 5.8 5z"/></svg>动态<span class="dot" id="mdot2"></span></a>
+  <a class="sb-row" href="/house.html"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7"/><path d="M6 9.5V19h12V9.5"/><path d="M10 19v-5h4v5"/></svg>小屋</a>
+  <a class="sb-row" href="/games.html"><svg viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="9" rx="4.5"/><path d="M8 10.8v3.4M6.3 12.5h3.4"/><path d="M15.6 11.3h.01M18 13.6h.01"/></svg>游戏</a>
+  <a class="sb-row" href="/study.html"><svg viewBox="0 0 24 24"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v15H5.5A1.5 1.5 0 0 0 4 20.5z"/><path d="M20 5.5A1.5 1.5 0 0 0 18.5 4H13v15h5.5a1.5 1.5 0 0 1 1.5 1.5z"/></svg>自习室</a>
+  <div class="sb-list" id="sessList"></div>
+  <div class="sb-foot">
+    <button class="sb-row" onclick="closeSess();toggleDrawer()"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="9" cy="9.5" r="1.1"/><circle cx="14.5" cy="8.5" r="1.1"/><circle cx="16" cy="13" r="1.1"/><path d="M11 17a2 2 0 0 0 0-4"/></svg>装扮小家</button>
+    <button class="sb-row" onclick="closeSess();toggleCall()"><svg viewBox="0 0 24 24"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/></svg>语音通话</button>
+    <button class="sb-row" onclick="closeSess();toggleTools()"><svg viewBox="0 0 24 24"><path d="M14.5 6.5a4 4 0 0 0 5 5L12 19a2.1 2.1 0 0 1-3-3l7.5-7.5"/><path d="M14.5 6.5L17 4"/></svg>他的工具箱</button>
+    <button class="sb-row" onclick="closeSess();toggleMood()"><svg viewBox="0 0 24 24"><path d="M12 20s-7-4.6-7-9.8C5 7.3 7 5.5 9.3 5.5c1.2 0 2.1.6 2.7 1.5.6-.9 1.5-1.5 2.7-1.5C17 5.5 19 7.3 19 10.2 19 15.4 12 20 12 20z"/></svg>他此刻的心</button>
+  </div>
 </aside>
 
 <!-- 他的工具箱: 底部拉出(从 + 号进) -->
@@ -340,13 +412,6 @@ body.kb .tabbar{display:none}
 <div class="drawer" id="toolsSheet">
   <div class="dtitle">他的工具箱</div>
   <div id="toolList"><div class="tool-loading">看看他都带了什么…</div></div>
-</div>
-
-<!-- 思考卡片: 底部拉出 -->
-<div class="drawer-mask" id="thinkMask" onclick="closeThink()"></div>
-<div class="drawer" id="thinkSheet">
-  <div class="dtitle">他想了想</div>
-  <div class="think-sheet-bd" id="thinkBody"></div>
 </div>
 
 <!-- 装扮抽屉 -->
@@ -425,15 +490,18 @@ const BGS={
   '雾蓝':'linear-gradient(180deg,#e9eff8,#dfe7f3)',
   '暖夜':'linear-gradient(180deg,#282130,#1a1622)'
 };
-const MY_BUBS=['#d97757','#e898a4','#95ec69','#7489b4','#b48ac9','#f0eee5'];
+const MY_BUBS=['default','#d97757','#e898a4','#95ec69','#7489b4','#b48ac9'];
 const HIS_BUBS=['default','#ffffff','#fbe9ec','#e8edf7','#effae9','#f5eedd'];
-let decor={bg:'默认',myBub:'#d97757',hisBub:'default',kAv:'none',myAv:'none',title:'Bunny Home',showOS:!0,fingertips:!0,tools:{}};
+let decor={bg:'默认',myBub:'default',hisBub:'default',kAv:'none',myAv:'none',title:'Bunny Home',showOS:!0,fingertips:!0,tools:{}};
 try{Object.assign(decor,JSON.parse(localStorage.getItem(DECOR_KEY)||'{}'))}catch(e){}
 // 旧版的 emoji 头像不再支持 —— 没上传图片就不显示头像
 if(String(decor.kAv||'').startsWith('emoji:'))decor.kAv='none';
 if(String(decor.myAv||'').startsWith('emoji:'))decor.myAv='none';
 if(!decor.title)decor.title='Bunny Home';
 function saveDecor(){try{localStorage.setItem(DECOR_KEY,JSON.stringify(decor))}catch(e){}}
+// 改版成 Claude 的样子: 你的气泡默认换成浅米色。以前一直是默认橙色的,跟着换;自己挑过别的颜色的不动。
+// 橙色还在装扮里,想要随时点回去。
+if(!decor.v2){if(decor.myBub==='#d97757')decor.myBub='default';decor.v2=1;saveDecor();}
 
 function textOn(hex){ // 按亮度决定气泡上的字用深色还是白色
   const m=/^#?([0-9a-f]{6})$/i.exec(hex);if(!m)return'#fff';
@@ -444,27 +512,29 @@ function applyDecor(){
   const rs=document.documentElement.style;
   const bg=BGS[decor.bg]!==undefined?BGS[decor.bg]:decor.bg; // 自定义色直接存色值
   rs.setProperty('--chat-bg',bg||'var(--bg)');
-  rs.setProperty('--my-bub',decor.myBub);
-  rs.setProperty('--my-bub-text',textOn(decor.myBub));
-  // 默认 = 跟随主题的白(暗色下深灰)气泡;选了颜色就用那个色
-  if(decor.hisBub==='default'){rs.setProperty('--his-bub','var(--card)');rs.setProperty('--his-bub-text','var(--text)');rs.setProperty('--his-bub-border','var(--border)');}
-  else{rs.setProperty('--his-bub',decor.hisBub);rs.setProperty('--his-bub-text',textOn(decor.hisBub));rs.setProperty('--his-bub-border','transparent');}
+  // 你的气泡: 默认 = 跟随主题的浅米色(暗色下深色);选了颜色就用那个色
+  if(decor.myBub==='default'){rs.setProperty('--my-bub','var(--ubub)');rs.setProperty('--my-bub-text','var(--ubub-text)');}
+  else{rs.setProperty('--my-bub',decor.myBub);rs.setProperty('--my-bub-text',textOn(decor.myBub));}
+  // 他: 默认不套气泡,话直接铺开 (Claude 式);选了颜色就还是那个色的气泡
+  const flat=decor.hisBub==='default';
+  document.body.classList.toggle('his-flat',flat);
+  if(!flat){rs.setProperty('--his-bub',decor.hisBub);rs.setProperty('--his-bub-text',textOn(decor.hisBub));rs.setProperty('--his-bub-border','transparent');}
   document.body.classList.toggle('hide-os',!decor.showOS);
-  document.getElementById('title').textContent=decor.title;
   document.getElementById('sideTitle').textContent=decor.title;
+  setTitle();
   document.title=decor.title;
   document.querySelectorAll('.avatar.assistant').forEach(el=>setAvatar(el,'assistant'));
   document.querySelectorAll('.avatar.user').forEach(el=>setAvatar(el,'user'));
   setAvatar(document.getElementById('callAvatar'),'assistant');
 }
-// 头像 = 自己上传的图片;聊天里没上传时用默认小人剪影(通话页没上传就不显示)
-const AV_DEFAULT='<svg viewBox="0 0 24 24"><circle cx="12" cy="8.2" r="4.2"/><path d="M3.8 21c.6-4.4 4-7 8.2-7s7.6 2.6 8.2 7z"/></svg>';
+// 头像 = 自己上传的图片;没上传就不显示头像 (和 Claude 一样,只有字)
 function setAvatar(el,role){
   if(!el)return;
   const v=String((role==='user'?decor.myAv:decor.kAv)||'');
-  if(v.startsWith('img:')){el.style.display='';el.style.backgroundImage="url('"+v.slice(4)+"')";el.textContent='';el.classList.remove('dflt');}
-  else if(el.classList.contains('avatar')){el.style.display='';el.style.backgroundImage='';el.innerHTML=AV_DEFAULT;el.classList.add('dflt');}
-  else{el.style.display='none';el.style.backgroundImage='';el.textContent='';}
+  const has=v.startsWith('img:');
+  el.style.backgroundImage=has?"url('"+v.slice(4)+"')":'';el.textContent='';
+  if(el.classList.contains('avatar'))el.classList.toggle('has-img',has);
+  else el.style.display=has?'':'none';
 }
 function buildDrawer(){
   const mk=(row,items,cur,fn,render)=>{
@@ -481,10 +551,10 @@ function buildDrawer(){
   // 背景自定义色
   addCustom(document.getElementById('bgRow'),decor.bg,v=>{decor.bg=v;saveDecor();applyDecor();buildDrawer();});
   mk(document.getElementById('myBubRow'),MY_BUBS,decor.myBub,v=>{decor.myBub=v;saveDecor();applyDecor();},
-    (d,v)=>{d.style.background=v;});
+    (d,v)=>{if(v==='default'){d.style.background='var(--ubub)';d.title='跟随主题';}else d.style.background=v;});
   addCustom(document.getElementById('myBubRow'),decor.myBub,v=>{decor.myBub=v;saveDecor();applyDecor();buildDrawer();});
   mk(document.getElementById('hisBubRow'),HIS_BUBS,decor.hisBub,v=>{decor.hisBub=v;saveDecor();applyDecor();},
-    (d,v)=>{if(v==='default'){d.style.background='var(--card)';d.title='跟随主题';}else d.style.background=v;});
+    (d,v)=>{if(v==='default'){d.style.background='var(--bg)';d.title='不套气泡';}else d.style.background=v;});
   const nameInp=document.getElementById('nameInp');
   nameInp.value=decor.title;
   nameInp.oninput=()=>{decor.title=nameInp.value.trim()||'Bunny Home';saveDecor();applyDecor();};
@@ -540,13 +610,8 @@ function toggleDrawer(){
   if(show)buildDrawer();
 }
 
-// ═══ 右侧拉框 + 他的工具箱 ═══════════════════════════════
+// ═══ 他的工具箱 ═══════════════════════════════
 let toolsLoaded=!1;
-function toggleSide(){
-  const show=!document.getElementById('side').classList.contains('show');
-  document.getElementById('side').classList.toggle('show',show);
-  document.getElementById('sideMask').classList.toggle('show',show);
-}
 // 工具箱: 从 + 号进,底部拉出;带开关的关掉后聊天时真的不带
 function toggleTools(){
   const show=!document.getElementById('toolsSheet').classList.contains('show');
@@ -628,6 +693,10 @@ async function loadTools(){
 }
 
 // ═══ + 弹出面板 (微信式) ═════════════════════════════════
+document.getElementById('msgs').addEventListener('pointerdown',()=>{
+  document.getElementById('pluspanel').classList.remove('show');
+  document.getElementById('stkpanel').classList.remove('show');
+});
 function togglePlus(){
   document.getElementById('stkpanel').classList.remove('show');
   document.getElementById('pluspanel').classList.toggle('show');
@@ -800,20 +869,24 @@ function addRow(role,ts){
   const bub=document.createElement('div');bub.className='bubble '+role;
   wrap.appendChild(bub);row.appendChild(av);row.appendChild(wrap);
   const msgsEl=document.getElementById('msgs');
+  if(role==='user')msgsEl.querySelectorAll('.row.user.last').forEach(r=>r.classList.remove('last')),row.classList.add('last');
   msgsEl.appendChild(row);
   // 只滚消息容器 —— scrollIntoView 在 iOS Safari 会连整个文档一起滚,把顶栏顶出屏幕
   msgsEl.scrollTop=msgsEl.scrollHeight;
   return {row,bub,wrap};
 }
 // 思考链: 摘出开头的 [tsum]小结[/tsum](可选) + [think]原思考[/think]
+// 也认开头的 [tsec]N[/tsec]: 这次想了几秒
 function splitThink(content){
   content=String(content==null?'':content);
-  let sum='';
+  let sum='',sec=0;
+  const tm=content.match(/^\s*\[tsec\](\d+)\[\/tsec\]\s*/);
+  if(tm){sec=+tm[1];content=content.slice(tm[0].length);}
   const sm=content.match(/^\s*\[tsum\]([\s\S]*?)\[\/tsum\]\s*/);
   if(sm){sum=sm[1].trim();content=content.slice(sm[0].length);}
   const m=content.match(/^\s*\[think\]([\s\S]*?)\[\/think\]\s*/);
-  if(!m)return {think:'',sum,rest:content};
-  return {think:m[1].trim(),sum,rest:content.slice(m[0].length)};
+  if(!m)return {think:'',sum,sec,rest:content};
+  return {think:m[1].trim(),sum,sec,rest:content.slice(m[0].length)};
 }
 // 这段话需要翻译吗: 数汉字和外文字符(拉丁/假名/谚文/西里尔),
 // 中文占主导就不用译,外文占大头才需要
@@ -889,6 +962,7 @@ function renderToolCalls(calls){
   const box=document.createElement('details');box.className='tc';
   const hd=document.createElement('summary');hd.className='tc-hd';
   const hit=groups.filter(g=>g.some(c=>c.st!=='empty')).map(g=>g[0].n);
+  hd.insertAdjacentHTML('beforeend','<svg class="tc-ic" viewBox="0 0 24 24"><path d="M14.5 6.5a4 4 0 0 0 5 5L12 19a2.1 2.1 0 0 1-3-3l7.5-7.5"/><path d="M14.5 6.5L17 4"/></svg>');
   const sum=document.createElement('span');sum.className='tc-sum';
   sum.textContent=hit.length
     ?'用了 '+(hit.length>3?hit.slice(0,3).join('、')+' 等 '+hit.length+' 个':hit.join('、'))
@@ -932,30 +1006,55 @@ function splitOS(content){
   const cleaned=content.replace(/\[os:[\s\S]*?\]/g,'').replace(/\n{3,}/g,'\n\n').trim();
   return {text:cleaned,os};
 }
-function openThink(text){
-  document.getElementById('thinkBody').textContent=text;
-  document.getElementById('thinkSheet').classList.add('show');
-  document.getElementById('thinkMask').classList.add('show');
+// ═══ 复制 ═══
+const IC_COPY='<svg viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 8.5V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7.5a2 2 0 0 0 2 2h2.5"/></svg>';
+const IC_OK='<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+// 复制出去的是能读的字: 表情包写成 [名字],图片写成 [图片]
+function plainText(t){
+  return String(t||'').replace(/\[seen\][\s\S]*?\[\/seen\]/g,'').replace(/\[img\][^\[]*\[\/img\]/g,'[图片]').replace(/\[sticker:([^\]]+)\]/g,'[$1]').replace(/\[os:[\s\S]*?\]/g,'').replace(/\n{3,}/g,'\n\n').trim();
 }
-function closeThink(){
-  document.getElementById('thinkSheet').classList.remove('show');
-  document.getElementById('thinkMask').classList.remove('show');
+async function copyText(t){
+  try{await navigator.clipboard.writeText(t);return !0}catch(e){}
+  try{const ta=document.createElement('textarea');ta.value=t;ta.setAttribute('readonly','');ta.style.cssText='position:fixed;top:0;left:0;opacity:0';document.body.appendChild(ta);ta.select();ta.setSelectionRange(0,t.length);const ok=document.execCommand('copy');ta.remove();return ok}catch(e){return !1}
 }
+function actBtn(html,label,fn){
+  const b=document.createElement('button');b.className='abtn2';b.innerHTML=html;b.title=label;b.setAttribute('aria-label',label);
+  b.onclick=e=>{e.stopPropagation();fn(b)};return b;
+}
+function copyBtn(getText){
+  return actBtn(IC_COPY,'复制',async b=>{
+    if(await copyText(getText())){b.innerHTML=IC_OK;b.classList.add('done');setTimeout(()=>{b.innerHTML=IC_COPY;b.classList.remove('done')},1500)}
+  });
+}
+// 你那句下面: 复制 (电脑上鼠标移过去才出现,手机上只有最后一句有)
+function userActs(parts,text){
+  parts.wrap.querySelectorAll(':scope>.acts').forEach(e=>e.remove());
+  if(mediaOnly(text))return;
+  const acts=document.createElement('div');acts.className='acts';
+  acts.appendChild(copyBtn(()=>plainText(text)));
+  parts.wrap.appendChild(acts);
+}
+const IC_THINK='<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>';
 // live=true 是刚说的这句;历史消息不挂语音条,免得翻记录就烧掉语音额度
 function fillAssistant(parts,content,live){
-  const {think,sum,rest}=splitThink(content);
+  const {think,sum,sec,rest}=splitThink(content);
   const {calls,rest:rest2}=splitTools(rest);
   const {text,os}=splitOS(rest2);
   const bub=parts.bub;bub.innerHTML='';
+  parts.wrap.querySelectorAll(':scope>.acts,:scope>.tout,:scope>.meta').forEach(e=>e.remove());
   const stickerOnly=/^\s*\[sticker:[^\]]+\]\s*$/.test(text);
   bub.classList.toggle('sticker-only',stickerOnly);
-  // 思考链: 小结露在外面,点开弹窗看完整的原思考
+  // 思考链: 一行「思考了 N 秒 ›」(有小结就显示小结),点一下原地展开看他想了什么
   if((think||sum)&&!stickerOnly){
-    const tk=document.createElement('div');tk.className='think';
-    const hd=document.createElement('div');hd.className='think-hd'+(sum?' has-sum':'');
-    hd.textContent=sum||'他想了想';
-    hd.onclick=()=>openThink(think||sum);
-    tk.appendChild(hd);bub.appendChild(tk);
+    const tk=document.createElement('details');tk.className='think';
+    const hd=document.createElement('summary');hd.innerHTML=IC_THINK;
+    const l=document.createElement('span');l.className='tk-l';
+    l.textContent=sum||(sec?'思考了 '+sec+' 秒':'他想了想');
+    hd.appendChild(l);
+    if(sum&&sec){const t=document.createElement('span');t.className='tk-s';t.textContent='· '+sec+' 秒';hd.appendChild(t);}
+    const ar=document.createElement('span');ar.className='tk-ar';ar.textContent='›';hd.appendChild(ar);
+    const bd=document.createElement('div');bd.className='think-bd';bd.textContent=think||sum;
+    tk.appendChild(hd);tk.appendChild(bd);bub.appendChild(tk);
   }
   // 工具调用: 这一轮他真实调用过的,折成一行;点开看每次查了什么、拿回什么
   if(calls.length&&!stickerOnly)bub.appendChild(renderToolCalls(calls));
@@ -973,13 +1072,17 @@ function fillAssistant(parts,content,live){
     o.appendChild(s);o.onclick=()=>o.classList.toggle('collapsed');
     bub.appendChild(o);
   }
-  // 译: 中文为主的回复不用译;英文(或其他外文)占大头才出现按钮
-  if(speech&&needsTrans(speech)){
-    const meta=document.createElement('div');meta.className='meta';
-    const btn=document.createElement('span');btn.className='tbtn';btn.textContent='译';
+  // 下面一排: 复制 / 重新生成 / 译 (中文为主的回复不用译;外文占大头才出现)
+  if(!speech)return;
+  const acts=document.createElement('div');acts.className='acts';
+  acts.appendChild(copyBtn(()=>plainText(text)));
+  if(typeof regenBtn==='function'){const rb=regenBtn(parts);if(rb)acts.appendChild(rb);}
+  parts.wrap.appendChild(acts);
+  if(needsTrans(speech)){
+    const btn=document.createElement('button');btn.className='abtn2';btn.textContent='译';
     const out=document.createElement('div');out.className='tout';
     btn.onclick=()=>toggleTrans(btn,out,speech,os);
-    meta.appendChild(btn);parts.wrap.appendChild(meta);parts.wrap.appendChild(out);
+    acts.appendChild(btn);parts.wrap.appendChild(out);
   }
 }
 let transBusy=!1;
@@ -1061,6 +1164,10 @@ document.getElementById('inp').addEventListener('input',()=>{
     buildStickerPanel();
   }catch(e){}
   applyDecor();
+  await openStartSession();
+  loadDraft();setTitle();renderSessions();
+})();
+async function openStartSession(){
   try{
     const list=await fetch('/api/sessions').then(r=>r.json());
     if(Array.isArray(list)){
@@ -1079,10 +1186,10 @@ document.getElementById('inp').addEventListener('input',()=>{
       if(list.length){sessionId=list[0].id;rememberSession();return}
       // 列表确实是空的(不是请求失败)才新建 —— 失败时什么都不建,免得空屋子越攒越多
       const d=await fetch('/api/sessions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'我们的家'})}).then(r=>r.json());
-      if(d.id){sessionId=d.id;rememberSession()}
+      if(d.id){sessionId=d.id;rememberSession();sessions=[d]}
     }
   }catch(e){}
-})();
+}
 
 // ═══ 会话列表: 和官端一样,左侧抽屉随时切换 ═══
 let sessions=[];
@@ -1098,6 +1205,7 @@ function renderHistory(msgs){
     if(m.role==='user'){
       parts.bub.classList.toggle('sticker-only',mediaOnly(m.content));
       renderContent(parts.bub,m.content);
+      userActs(parts,m.content);
     }
     else fillAssistant(parts,m.content);
     lastEl=parts.row;
@@ -1114,21 +1222,31 @@ function clearMsgs(){
 }
 async function loadSession(id){
   sessionId=id;rememberSession();
-  clearMsgs();
+  clearMsgs();setTitle();renderSessions();loadDraft();
   try{
     const msgs=await fetch('/api/messages/'+id).then(r=>r.json());
     restorePending(renderHistory(msgs));
   }catch(e){}
 }
+// 侧边栏: 手机上点 ≡ 滑出来;电脑上常驻 (CSS 管),开关不影响
 function toggleSess(){
   const on=document.getElementById('sessSide').classList.toggle('show');
   document.getElementById('sessMask').classList.toggle('show',on);
   if(on)refreshSessions();
 }
+function closeSess(){
+  document.getElementById('sessSide').classList.remove('show');
+  document.getElementById('sessMask').classList.remove('show');
+}
+// 顶栏中间: 这段对话的名字
+function setTitle(){
+  const s=sessions.find(x=>x.id===sessionId);
+  document.getElementById('title').textContent=(s&&s.name)||decor.title;
+}
 async function refreshSessions(){
   try{
     const list=await fetch('/api/sessions').then(r=>r.json());
-    if(Array.isArray(list)){sessions=list;renderSessions()}
+    if(Array.isArray(list)){sessions=list;renderSessions();setTitle()}
   }catch(e){}
 }
 function sessTime(t){
@@ -1138,35 +1256,48 @@ function sessTime(t){
   if(d.toDateString()===now.toDateString())return pad(d.getHours())+':'+pad(d.getMinutes());
   return(d.getMonth()+1)+'月'+d.getDate()+'日';
 }
+// 按 今天 / 昨天 / 七天内 / 更早 分组
+function sessGroup(t){
+  const d=new Date(t||0),now=new Date();
+  const day0=x=>new Date(x.getFullYear(),x.getMonth(),x.getDate()).getTime();
+  const diff=Math.round((day0(now)-day0(d))/864e5);
+  return diff<=0?'今天':diff===1?'昨天':diff<7?'七天内':'更早';
+}
 function renderSessions(){
   const host=document.getElementById('sessList');host.innerHTML='';
+  let grp='';
   for(const s of sessions){
+    const g=sessGroup(s.updated_at||s.created_at);
+    if(g!==grp){grp=g;const h=document.createElement('div');h.className='sb-grp';h.textContent=g;host.appendChild(h);}
     const d=document.createElement('div');
     d.className='sess-item'+(s.id===sessionId?' on':'');
     d.innerHTML='<span class="sn"></span><span class="st"></span><button class="sx" title="删除">✕</button>';
     d.querySelector('.sn').textContent=s.name||'未命名';
     d.querySelector('.st').textContent=sessTime(s.updated_at||s.created_at);
-    d.onclick=()=>{toggleSess();if(s.id!==sessionId)loadSession(s.id)};
+    d.onclick=()=>{closeSess();if(s.id!==sessionId)loadSession(s.id)};
     d.querySelector('.sx').onclick=async ev=>{
       ev.stopPropagation();
       if(!confirm('删掉「'+(s.name||'未命名')+'」?这间屋子里的聊天记录会一起消失,不可恢复。'))return;
       try{await fetch('/api/sessions/'+s.id,{method:'DELETE'})}catch(e){}
-      if(s.id===sessionId){sessionId=null;clearMsgs()}
+      if(s.id===sessionId){sessionId=null;clearMsgs();loadDraft()}
       refreshSessions();
     };
     host.appendChild(d);
   }
 }
 async function newSession(){
+  if(loading)return;
   try{
     const d=await fetch('/api/sessions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'新对话'})}).then(r=>r.json());
-    if(d.id){sessionId=d.id;rememberSession();clearMsgs();toggleSess()}
+    if(d.id){sessionId=d.id;rememberSession();clearMsgs();closeSess();sessions.unshift(d);setTitle();renderSessions();loadDraft();refreshSessions()}
   }catch(e){}
 }
 
 async function send(){
   const inp=document.getElementById('inp'),text=inp.value.trim();
-  if(!text||loading)return;inp.value='';fitInp();
+  if(!text||loading)return;
+  stopDictate();
+  inp.value='';fitInp();saveDraft();updateSendBtn();
   await postMessage(text);
 }
 async function sendSticker(name){
@@ -1227,6 +1358,7 @@ async function postMessage(text,again){
     u=addRow('user');
     u.bub.classList.toggle('sticker-only',mediaOnly(text));
     renderContent(u.bub,text);
+    userActs(u,text);
   }
   const parts=addRow('assistant');
   parts.bub.innerHTML='<span class="typing"><i></i><i></i><i></i></span>';
@@ -1247,6 +1379,7 @@ async function postMessage(text,again){
     fillAssistant(parts,d.reply||'(空)',!0);
     if(getPending()&&getPending().text===text)clearPending();
     if(callOpen)speakAsync(d.reply);
+    refreshSessions();
   }else{
     parts.row.remove();
     markFailed(u,text,why);
@@ -1260,6 +1393,7 @@ async function toggleCall(){
   callOpen=!callOpen;
 
   if(callOpen){
+    stopDictate();
     overlay.classList.add('show');
     document.getElementById('callTimer').textContent='00:00';
     document.getElementById('callSubtitle').textContent='正在接通…';
@@ -1459,12 +1593,66 @@ async function speakAsync(text){
 
 // ═══ 输入框: 回车换行,点「发送」才发 ═══
 // 电脑上 Ctrl/⌘+回车 也能发;拼音输入法选字时按的回车不算。
-// 框会跟着行数长高,到 120px 为止,再多就在框里滚。
+// 框会跟着行数长高,到 200px 为止,再多就在框里滚。
 function fitInp(){
   const inp=document.getElementById('inp');
   inp.style.height='auto';
-  // 加上边框那 2px,不然单行时也会多出一条滚动条
-  inp.style.height=Math.min(inp.scrollHeight+(inp.offsetHeight-inp.clientHeight),120)+'px';
+  inp.style.height=Math.min(inp.scrollHeight+(inp.offsetHeight-inp.clientHeight),200)+'px';
+}
+// 有字时是发送箭头;空着时变成「语音对话」;他在回的时候变成「停止」(见 setBusy)
+function updateSendBtn(){
+  const b=document.getElementById('sendbtn');
+  const has=!!document.getElementById('inp').value.trim();
+  b.classList.toggle('voice',!has&&!b.classList.contains('stop'));
+  b.setAttribute('aria-label',b.classList.contains('stop')?'停止':has?'发送':'语音对话');
+}
+function sendOrCall(){
+  const b=document.getElementById('sendbtn');
+  if(b.classList.contains('stop')){if(typeof stopReply==='function')stopReply();return}
+  if(document.getElementById('inp').value.trim())send();else toggleCall();
+}
+// ═══ 草稿: 没发出去的字按对话各存一份,切走再回来、刷新页面都还在 ═══
+const DRAFT_LS='bunny_draft:';
+function draftKey(){return DRAFT_LS+(sessionId||'new')}
+function saveDraft(){
+  try{const v=document.getElementById('inp').value;if(v.trim())localStorage.setItem(draftKey(),v);else localStorage.removeItem(draftKey())}catch(e){}
+}
+function loadDraft(){
+  const inp=document.getElementById('inp');
+  stopDictate();
+  let v='';try{v=localStorage.getItem(draftKey())||''}catch(e){}
+  inp.value=v;fitInp();updateSendBtn();
+}
+// ═══ 麦克风听写: 说话变成字,打进输入框 (不会自动发,改完再发) ═══
+const DictSR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let dict=null;
+if(!DictSR)document.getElementById('micBtn').style.display='none';
+function toggleDictate(){dict?stopDictate():startDictate()}
+function startDictate(){
+  if(!DictSR||dict||callOpen)return;
+  const inp=document.getElementById('inp'),btn=document.getElementById('micBtn');
+  const base=inp.value&&!/\s$/.test(inp.value)?inp.value+' ':inp.value;
+  let finals='';
+  const r=new DictSR();
+  r.lang='zh-CN';r.interimResults=!0;r.continuous=!0;
+  r.onresult=e=>{
+    let interim='';
+    for(let i=e.resultIndex;i<e.results.length;i++){
+      const t=(e.results[i][0]&&e.results[i][0].transcript)||'';
+      if(e.results[i].isFinal)finals+=t;else interim+=t;
+    }
+    inp.value=base+finals+interim;fitInp();updateSendBtn();saveDraft();
+  };
+  r.onerror=e=>{
+    if(e.error==='not-allowed'||e.error==='service-not-allowed')alert('麦克风没授权 —— 在浏览器的网站设置里允许麦克风,再点一次');
+  };
+  r.onend=()=>{if(dict===r){dict=null;btn.classList.remove('on')}};
+  try{r.start();dict=r;btn.classList.add('on')}catch(e){dict=null}
+}
+function stopDictate(){
+  const r=dict;dict=null;
+  document.getElementById('micBtn').classList.remove('on');
+  if(r)try{r.stop()}catch(e){}
 }
 (function(){
   const inp=document.getElementById('inp');
@@ -1472,7 +1660,7 @@ function fitInp(){
     if(e.key!=='Enter'||e.isComposing||e.keyCode===229)return;
     if(e.ctrlKey||e.metaKey){e.preventDefault();send()}
   });
-  inp.addEventListener('input',fitInp);
+  inp.addEventListener('input',()=>{fitInp();updateSendBtn();saveDraft()});
 })();
 
 // ═══ 底部 tab: 打字时收起 + 动态红点 ═══
@@ -1483,7 +1671,7 @@ function checkMomentsDot(){
   fetch('/api/moments?limit=1').then(r=>r.json()).then(d=>{
     const latest=Date.parse((d&&d.last_activity)||'')||0;
     const seen=Date.parse(localStorage.getItem('bunny_moments_seen_at')||'')||0;
-    document.getElementById('mdot').classList.toggle('show',latest>seen);
+    for(const id of ['mdot','mdot2'])document.getElementById(id).classList.toggle('show',latest>seen);
   }).catch(()=>{});
 }
 // ═══ Safari 键盘: 页面高度跟着"看得见的那一块"走 ═══
@@ -1506,10 +1694,24 @@ function checkMomentsDot(){
   vv.addEventListener('resize',kick);vv.addEventListener('scroll',kick);
   fitViewport();
 })();
+// ═══ 顶栏和输入框浮在消息上面: 量一下它们多高,消息上下留出这么多 ═══
+function nearBottom(px){const me=document.getElementById('msgs');return me.scrollHeight-me.scrollTop-me.clientHeight<(px||80)}
+function scrollBottom(){const me=document.getElementById('msgs');me.scrollTo?me.scrollTo({top:me.scrollHeight,behavior:'smooth'}):(me.scrollTop=me.scrollHeight)}
 (function(){
-  const inp=document.getElementById('inp');
-  inp.addEventListener('focus',()=>document.body.classList.add('kb'));
-  inp.addEventListener('blur',()=>setTimeout(()=>document.body.classList.remove('kb'),150));
+  const app=document.getElementById('app'),tb=document.getElementById('topbar'),ft=document.getElementById('footer'),me=document.getElementById('msgs');
+  function measure(){
+    const stick=nearBottom();
+    app.style.setProperty('--top-h',tb.offsetHeight+'px');
+    app.style.setProperty('--composer-h',ft.offsetHeight+'px');
+    if(stick)me.scrollTop=me.scrollHeight;
+  }
+  if(window.ResizeObserver){const ro=new ResizeObserver(measure);ro.observe(tb);ro.observe(ft);}
+  else window.addEventListener('resize',measure);
+  measure();
+  const tob=document.getElementById('toBottom');
+  me.addEventListener('scroll',()=>tob.classList.toggle('show',!nearBottom(400)),{passive:!0});
+})();
+(function(){
   checkMomentsDot();
   // 从动态页按返回回来时,页面可能是从缓存里原样拿出来的,要再看一次
   window.addEventListener('pageshow',e=>{if(e.persisted)checkMomentsDot()});
