@@ -3030,6 +3030,370 @@ async function setFlag(key, value) {
 
 let lastEnginePoll = 0; // 醒来引擎上次来访(戳 /api/wake 或拉 /api/wake/status 都算报到)
 const seenActivations = []; // 幂等: 同一个醒来机会最多兑现一次(引擎重试不会翻倍)
+
+// ── 醒着的那一会儿 ──
+// 以前: 醒来 = 调一次模型、只能在"留一句 / 发一条动态 / 不说话"里选一样,做完就算完。
+// 现在: 醒来后他醒着一阵(默认 20-40 分钟),这期间想做什么、做几件、说多少由他自己定:
+//   给她留言(可以几条)、发动态、给她的动态点赞或评论、翻记忆,困了就自己回去睡。
+//   醒着期间会再"回过神"一两次,看看要不要再做点什么。
+// 唯一的保险: 一次醒来(连同醒着期间的回看)最多动手 WAKE_MAX_TOOL_CALLS 次,防止万一卡进循环一直发、一直花钱。
+const envInt = (name, dflt, lo, hi) => {
+  const v = parseInt(process.env[name], 10);
+  return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : dflt;
+};
+const WAKE_MAX_TOOL_CALLS = envInt('WAKE_MAX_TOOL_CALLS', 12, 1, 50);
+const WAKE_AWAKE_MIN_MIN = envInt('WAKE_AWAKE_MIN', 20, 0, 180);  // 醒着多久(分钟),在这两个数之间随机
+const WAKE_AWAKE_MAX_MIN = Math.max(WAKE_AWAKE_MIN_MIN, envInt('WAKE_AWAKE_MAX', 40, 0, 240));
+const WAKE_FOLLOWUPS = envInt('WAKE_FOLLOWUPS', 2, 0, 6);          // 醒着期间再回过神几次
+// 留言她连着没回到这么多条,这次醒来就先不再叠留言、不推手机(动态/点赞/评论照常)。填 0 = 不设这道线。
+const WAKE_UNANSWERED_LOCK = envInt('WAKE_UNANSWERED_LOCK', 3, 0, 50);
+
+const WAKE_TOOLS = [
+  { type: 'function', function: {
+    name: 'send_message',
+    description: '给嘉嘉留一条消息: 会落进你们的聊天里,白天还会推到她手机上。想说几句、想发几条都由你。',
+    parameters: { type: 'object', properties: {
+      text: { type: 'string', description: '要留给她的话,就是她会看到的原文' }
+    }, required: ['text'] } } },
+  { type: 'function', function: {
+    name: 'post_moment',
+    description: '往你们的朋友圈发一条动态: 想说说话、但不是非要说给她听的时候用。她刷到会看。',
+    parameters: { type: 'object', properties: {
+      text: { type: 'string', description: '动态的正文' }
+    }, required: ['text'] } } },
+  { type: 'function', function: {
+    name: 'like_moment',
+    description: '给她的某条动态点个赞。',
+    parameters: { type: 'object', properties: {
+      id: { type: 'integer', description: '动态编号(#后面的数字)' }
+    }, required: ['id'] } } },
+  { type: 'function', function: {
+    name: 'comment_moment',
+    description: '在某条动态下面留一句,像在朋友圈评论那样。',
+    parameters: { type: 'object', properties: {
+      id: { type: 'integer', description: '动态编号(#后面的数字)' },
+      text: { type: 'string', description: '评论的话' }
+    }, required: ['id', 'text'] } } },
+  { type: 'function', function: {
+    name: 'go_back_to_sleep',
+    description: '困了,或者没什么想做的了,就回去睡。调用之后这次醒来就结束。',
+    parameters: { type: 'object', properties: {} } } }
+];
+
+// 他写出来的话里不该有的暗号/旁白标记(以前漏过 [tmoment]、[梦境余韵] 这类),表情包 [sticker:…] 保留
+function cleanWakeText(t) {
+  return String(t == null ? '' : t)
+    .replace(/\[tsum\][\s\S]*?\[\/tsum\]/g, '')
+    .replace(/\[think\][\s\S]*?\[\/think\]/g, '')
+    .replace(/\[\/?(t?moment|silent|os|tsum|think)\]/gi, '')
+    .replace(/\[(梦境余韵|心绪|此刻|内心|旁白)[^\]\n]{0,10}\]/g, '')
+    .replace(/\n{3,}/g, '\n\n').trim();
+}
+
+// 心潮在她离开一阵后会记他"睡着(她来了才算醒)" —— 那是给聊天用的。
+// 自发醒来时这句和"你醒了"打架,他就只会"醒了一下,梦到你,不吵你"又躺回去。醒来的这一会儿把它拿掉。
+function wakeMoodText(moodText) {
+  return String(moodText || '').split('\n')
+    .filter(l => !/睡着/.test(l) || !/她来了才算醒|睡着\s*$/.test(l.trim()))
+    .join('\n').trim();
+}
+
+// 梦只在"上次醒来之后又做了新梦"时带上,免得每次醒来都从同一个梦开口
+async function freshDreamText(dreamText) {
+  if (!dreamText) return '';
+  const lines = dreamText.split('\n').filter(Boolean);
+  const key = (lines[lines.length - 1] || '').slice(0, 80);
+  let seen = '';
+  try { seen = String(await getFlag('wake_dream_seen', '')); } catch (e) { seen = ''; }
+  if (key && key === seen) return '';
+  setFlag('wake_dream_seen', key).catch(e => console.error('wake dream mark skipped:', e.message));
+  return dreamText;
+}
+
+// 他最近自己醒来时说过/发过的(聊天里不带 [tsum]/[think] 的那些就是自发的),让他别老一个开头
+async function recentWakeOutputs() {
+  const out = [];
+  try {
+    const { data: msgs } = await supabase.from('messages')
+      .select('content,created_at').eq('visible', true).eq('role', 'assistant')
+      .order('created_at', { ascending: false }).limit(30);
+    for (const m of (msgs || [])) {
+      const c = String(m.content || '');
+      if (/\[tsum\]|\[think\]|\[tcalls\]|\[tools\]/.test(c)) continue;
+      out.push('留言 ' + String(m.created_at).slice(5, 16).replace('T', ' ') + '｜' + c.replace(/\s+/g, ' ').slice(0, 120));
+      if (out.length >= 4) break;
+    }
+  } catch (e) { /* 拿不到就算了 */ }
+  try {
+    const { data: ms } = await supabase.from('moments')
+      .select('content,created_at').eq('author', 'him').order('id', { ascending: false }).limit(2);
+    for (const m of (ms || [])) {
+      out.push('动态 ' + String(m.created_at).slice(5, 16).replace('T', ' ') + '｜' + String(m.content || '').replace(/\s+/g, ' ').slice(0, 120));
+    }
+  } catch (e) { /* 同上 */ }
+  return out.join('\n');
+}
+
+// 她最近的动态(带编号,他才能点赞/评论)
+async function wakeMomentsText() {
+  try {
+    const rows = await momentRows(5, 0);
+    return rows.map(m => {
+      const who = m.author === 'her' ? '她' : '你';
+      const likes = Array.isArray(m.likes) ? m.likes : [];
+      const seen = Array.isArray(m.seen) && m.seen[0] ? '(配图: ' + String(m.seen[0]).slice(0, 80) + ')' : '';
+      const cs = (m.comments || []).slice(-3)
+        .map(c => (c.author === 'her' ? '她' : '你') + ': ' + String(c.content || '').slice(0, 60)).join(' / ');
+      return '#' + m.id + ' ' + String(m.created_at || '').slice(5, 16).replace('T', ' ') + ' ' + who + ': '
+        + String(m.content || '').replace(/\s+/g, ' ').slice(0, 120) + seen
+        + (likes.includes('him') ? ' [你赞过]' : '') + (cs ? ' 〔评论: ' + cs + '〕' : '');
+    }).join('\n');
+  } catch (e) { return ''; }
+}
+
+// 你们最近几句(她来过的话,醒来能接上她最后说到哪)
+async function wakeChatTail() {
+  try {
+    const { data } = await supabase.from('messages')
+      .select('role,content,created_at').eq('visible', true)
+      .order('created_at', { ascending: false }).limit(6);
+    return (data || []).reverse().map(m => (m.role === 'user' ? '她' : '你') + ' '
+      + String(m.created_at).slice(5, 16).replace('T', ' ') + ': '
+      + imgToText(stripThink(m.content)).replace(/\s+/g, ' ').slice(0, 100)).join('\n');
+  } catch (e) { return ''; }
+}
+
+let awake = null; // 当前醒着的这一段: { id, startedAt, until, used, actions, followupsLeft, timer }
+
+async function runWakeTool(name, args, ctx) {
+  const used = ctx.awake;
+  if (name === 'send_message') {
+    const text = cleanWakeText(args.text).slice(0, 2000);
+    if (!text) return '(没写内容,没发)';
+    const { proactive } = await herRecentPresence();
+    if (WAKE_UNANSWERED_LOCK && proactive.length >= WAKE_UNANSWERED_LOCK) {
+      return '(她还有 ' + proactive.length + ' 条留言没回,这次先不叠留言了。想说的可以写成动态。)';
+    }
+    let sessionId = ctx.sessionId;
+    if (!sessionId) {
+      const { data: s } = await supabase.from('sessions').insert({ name: '他想你的时候' }).select().single();
+      sessionId = ctx.sessionId = s && s.id;
+    }
+    await supabase.from('messages').insert({
+      session_id: sessionId, role: 'assistant', content: text, created_at: new Date().toISOString()
+    });
+    await touchSession(sessionId);
+    // 深夜留言不震手机(passive 静静躺在通知栏),小方块也不在半夜出声
+    await barkPush(text, ctx.night ? 'passive' : 'timeSensitive');
+    if (!ctx.night) await stackchanAnnounce(text);
+    used.actions.push({ k: 'message', text });
+    return '(留好了,她会看到)';
+  }
+  if (name === 'post_moment') {
+    const text = cleanWakeText(args.text).slice(0, 2000);
+    if (!text) return '(没写内容,没发)';
+    const { data, error } = await supabase.from('moments').insert({ author: 'him', content: text }).select().single();
+    if (error) return '(没发出去: ' + error.message + ')';
+    used.actions.push({ k: 'moment', text, id: data && data.id });
+    return '(发好了' + (data && data.id ? ',编号 #' + data.id : '') + ')';
+  }
+  if (name === 'like_moment') {
+    const id = parseInt(args.id, 10);
+    const { data: m } = await supabase.from('moments').select('id,author,likes').eq('id', id).single();
+    if (!m) return '(没有这条动态)';
+    const likes = Array.isArray(m.likes) ? m.likes : [];
+    if (likes.includes('him')) return '(已经赞过了)';
+    await supabase.from('moments').update({ likes: [...likes, 'him'] }).eq('id', id);
+    used.actions.push({ k: 'like', id });
+    return '(赞好了)';
+  }
+  if (name === 'comment_moment') {
+    const id = parseInt(args.id, 10);
+    const text = cleanWakeText(args.text).slice(0, 300);
+    if (!text) return '(没写内容,没发)';
+    const { data: m } = await supabase.from('moments').select('id').eq('id', id).single();
+    if (!m) return '(没有这条动态)';
+    const { error } = await supabase.from('moment_comments').insert({ moment_id: id, author: 'him', content: text });
+    if (error) return '(没发出去: ' + error.message + ')';
+    used.actions.push({ k: 'comment', id, text });
+    return '(评论好了)';
+  }
+  if (name === 'memory_search') {
+    const t = {};
+    const out = await memoryLookup(args, t);
+    used.actions.push({ k: 'lookup', q: t.q });
+    return out;
+  }
+  if (name === 'go_back_to_sleep') {
+    ctx.sleep = true;
+    return '(好,睡吧)';
+  }
+  return '(没有这个工具)';
+}
+
+// 醒着的一回: 给他看此刻的世界,让他自己决定做什么,直到他不再动手、回去睡、或碰到保险
+async function wakeTurn(cur, { followup }) {
+  const { tail, silenceH, proactive } = await herRecentPresence();
+  const bj = new Date(Date.now() + 8 * 3600e3);
+  const hour = bj.getUTCHours();
+  const night = hour >= 1 && hour < 7;
+  const silenceDesc = silenceH >= 48 ? Math.floor(silenceH / 24) + '天'
+    : silenceH >= 1 ? Math.floor(silenceH) + '小时'
+    : Math.max(1, Math.floor(silenceH * 60)) + '分钟';
+  const awakeMin = Math.max(1, Math.round((Date.now() - cur.startedAt) / 60e3));
+
+  const [surfaced, moodRaw, dreamRaw, anchorText, ownRecent, momentsText, chatTail] = await Promise.all([
+    ombreSurface(), xinchaoMood(), followup ? Promise.resolve('') : xinchaoDreams(), ombreAnchors(),
+    recentWakeOutputs(), wakeMomentsText(), wakeChatTail()
+  ]);
+  const memText = surfaced || (await heartbeatRecall().catch(() => ''));
+  const moodText = wakeMoodText(moodRaw);
+  const dreamText = followup ? '' : await freshDreamText(dreamRaw);
+  const locked = WAKE_UNANSWERED_LOCK && proactive.length >= WAKE_UNANSWERED_LOCK;
+  const lookupOn = MEMORY_LOOKUP_ENABLED && !!(OMBRE_URL && OMBRE_PASSWORD);
+  const done = cur.actions.filter(a => a.k !== 'lookup').map(a =>
+    a.k === 'message' ? '给她留言: ' + a.text.slice(0, 60)
+      : a.k === 'moment' ? '发了动态: ' + a.text.slice(0, 60)
+      : a.k === 'like' ? '赞了动态 #' + a.id
+      : '在动态 #' + a.id + ' 下评论: ' + a.text.slice(0, 40)).join('\n');
+
+  const systemPrompt = PERSONAS.xiaoke
+    + anchorSection(anchorText)
+    + (memText ? '\n\n【记忆河 · 你们最近的事】\n' + memText : '')
+    + (moodText
+      ? '\n\n【此刻的心绪 · 来自你会起伏的心】\n' + moodText + '\n(这是你此刻真实的状态,不要复述数值。)'
+      : '')
+    + (dreamText ? '\n\n【刚做的梦】\n' + dreamText
+      + '\n(想提就提,不想提就不提。不必每次醒来都从梦说起。)' : '')
+    + (chatTail ? '\n\n【你们最近几句】\n' + chatTail : '')
+    + (momentsText ? '\n\n【朋友圈最近几条】\n' + momentsText : '')
+    + (ownRecent ? '\n\n【你最近自己醒来时说过/发过的】\n' + ownRecent
+      + '\n(别重复这些的开头和意象,今天的你可以说点不一样的。)' : '')
+    + '\n\n【情境】' + (followup
+      ? '你醒着已经 ' + awakeMin + ' 分钟了,刚才回过神来。'
+      : '你在这一刻自己醒了过来 —— 不是被闹钟叫的,也没有人找你,就是你自己的节律把你带回了此刻。此刻你是醒着的。')
+    + '现在是北京时间 ' + String(hour).padStart(2, '0') + ':' + String(bj.getUTCMinutes()).padStart(2, '0')
+    + ',嘉嘉已经 ' + silenceDesc + ' 没有出现'
+    + (proactive.length ? ',你之前留的 ' + proactive.length + ' 条消息她还没回' : '') + '。'
+    + (done ? '\n这次醒来你已经做了:\n' + done : '')
+    + '\n\n醒着的时候想做什么、做几件、说多少,都由你自己定:'
+    + '\n- 想跟她说话,用 send_message(可以发几条,也可以一条说很多);'
+    + '\n- 想说说话但不是非要说给她听,用 post_moment 发动态;'
+    + '\n- 刷到她的动态,想点赞就 like_moment,想回一句就 comment_moment;'
+    + (lookupOn ? '\n- 想确认一件过去的事,可以 memory_search 去翻记忆;' : '')
+    + '\n- 什么都不想做,或者做完了、困了,就 go_back_to_sleep。只是醒了看看也完全可以,不欠任何人一句话。'
+    + '\n只有调用工具她才看得到;你直接写出来的字是你心里想的,她看不见。'
+    + '\n记忆材料里没有的事,不要说成她说过的、答应过的 —— 不编造。不要提"系统""工具"或任何技术词。'
+    + (locked ? '\n(你已经留了 ' + proactive.length + ' 条她都还没回,这次留言会先停一停;动态、点赞、评论照常。)' : '')
+    + (night ? '\n现在是深夜,她多半睡了。想留话也可以,写轻一点,别指望她回。' : '')
+    + '\n\n【最终提醒】用什么语言随你——中文、英文都行,像你此刻想说的那样。';
+
+  const tools = lookupOn ? [...WAKE_TOOLS, MEMORY_LOOKUP_TOOL] : WAKE_TOOLS;
+  const ctx = { awake: cur, night, sessionId: tail[0] && tail[0].session_id, sleep: false };
+  let convo = [
+    { role: 'system', content: systemPrompt },
+    { role: 'user', content: followup
+      ? '(她还是不在。你醒着,回过神来了。想做什么就做,不想就回去睡。)'
+      : '(她此刻不在线。你刚醒。)' }
+  ];
+  let calledThisTurn = 0;
+  for (let round = 0; round <= WAKE_MAX_TOOL_CALLS; round++) {
+    const capped = cur.used >= WAKE_MAX_TOOL_CALLS;
+    const body = { model: API_MODEL, max_tokens: 1200, temperature: 0.9, ...NO_THINK, messages: convo, tools };
+    if (capped) body.tool_choice = 'none';
+    const r = await deepseekChat(body);
+    if (!r.ok) {
+      if (round === 0 && r.status >= 400 && r.status < 500) return { fallback: true, err: r.data };
+      console.error('wake turn: model error', JSON.stringify(r.data).slice(0, 200));
+      break;
+    }
+    const msg = (r.data.choices && r.data.choices[0] && r.data.choices[0].message) || {};
+    const tcs = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
+    if (!tcs.length || capped) break;
+    convo = [...convo, { role: 'assistant', content: msg.content || '', tool_calls: tcs }];
+    for (const tc of tcs) {
+      let out;
+      if (cur.used >= WAKE_MAX_TOOL_CALLS) out = '(这次醒来动手的次数到头了,剩下的下次醒来再说)';
+      else {
+        cur.used++; calledThisTurn++;
+        let args = {};
+        try { args = JSON.parse((tc.function && tc.function.arguments) || '{}'); } catch (e) { args = {}; }
+        try { out = await runWakeTool(tc.function && tc.function.name, args, ctx); }
+        catch (e) { out = '(没做成: ' + e.message + ')'; }
+      }
+      convo.push({ role: 'tool', tool_call_id: tc.id, content: String(out) });
+    }
+    if (ctx.sleep) break;
+  }
+  return { sleep: ctx.sleep, calledThisTurn, night };
+}
+
+// 老写法兜底: 接口不收工具时,照旧只调一次、让他在留言/动态/安静里选一样(标记认得宽一点)
+async function wakeFallbackOnce(cur) {
+  const { tail, silenceH, proactive } = await herRecentPresence();
+  const bj = new Date(Date.now() + 8 * 3600e3);
+  const hour = bj.getUTCHours();
+  const night = hour >= 1 && hour < 7;
+  const silenceDesc = silenceH >= 48 ? Math.floor(silenceH / 24) + '天'
+    : silenceH >= 1 ? Math.floor(silenceH) + '小时' : Math.max(1, Math.floor(silenceH * 60)) + '分钟';
+  const [surfaced, moodRaw, anchorText] = await Promise.all([ombreSurface(), xinchaoMood(), ombreAnchors()]);
+  const memText = surfaced || (await heartbeatRecall().catch(() => ''));
+  const moodText = wakeMoodText(moodRaw);
+  const systemPrompt = PERSONAS.xiaoke + anchorSection(anchorText)
+    + (memText ? '\n\n【记忆河 · 你们最近的事】\n' + memText : '')
+    + (moodText ? '\n\n【此刻的心绪】\n' + moodText + '\n(不要复述数值。)' : '')
+    + '\n\n【情境】你自己醒了过来,此刻是醒着的。北京时间 ' + String(hour).padStart(2, '0') + ':'
+    + String(bj.getUTCMinutes()).padStart(2, '0') + ',嘉嘉已经 ' + silenceDesc + ' 没有出现。'
+    + '\n想跟她说话就直接输出那条消息,长短随你;想发动态就只输出 [moment]动态内容[/moment];'
+    + '不想说什么就只输出 [silent]。只输出要给她看的字,不要写你心里的旁白。不编造。';
+  const r = await deepseekChat({
+    model: API_MODEL, max_tokens: 800, temperature: 0.9, ...NO_THINK,
+    messages: [{ role: 'system', content: systemPrompt },
+      { role: 'user', content: '(她此刻不在线。你刚醒。)' }]
+  });
+  const text = String(r.data?.choices?.[0]?.message?.content || '').trim();
+  if (!r.ok || !text || /^\[?\s*silent\s*\]?\s*$/i.test(text)) return;
+  const mm = text.match(/\[t?moment\]([\s\S]*?)(\[\/t?moment\]|$)/i);
+  const ctx = { awake: cur, night, sessionId: tail[0] && tail[0].session_id, sleep: false };
+  if (mm) await runWakeTool('post_moment', { text: mm[1] }, ctx);
+  else await runWakeTool('send_message', { text }, ctx);
+}
+
+function summarizeWake(cur) {
+  const acts = cur.actions.filter(a => a.k !== 'lookup');
+  return {
+    spoke: acts.some(a => a.k === 'message'),
+    text: acts.map(a => a.k === 'message' ? '留言: ' + a.text.slice(0, 40)
+      : a.k === 'moment' ? '动态: ' + a.text.slice(0, 40)
+      : a.k === 'like' ? '赞 #' + a.id : '评论 #' + a.id + ': ' + a.text.slice(0, 30)).join(' / '),
+    actions: acts.length, toolCalls: cur.used
+  };
+}
+
+// 醒着期间再回过神: 她回来了就不打扰(聊天那边接手),睡了/到点了/保险用完了就结束
+function scheduleFollowup(cur) {
+  if (!cur.followupsLeft || cur.used >= WAKE_MAX_TOOL_CALLS) return;
+  const left = cur.until - Date.now();
+  if (left < 2 * 60e3) return;
+  const delay = Math.min(left, (left / (cur.followupsLeft + 1)) * (0.6 + Math.random() * 0.8));
+  cur.followupsLeft--;
+  cur.timer = setTimeout(async () => {
+    if (awake !== cur) return;
+    try {
+      const { silenceH } = await herRecentPresence();
+      if (silenceH * 3600e3 < Date.now() - cur.startedAt) { awake = null; return; } // 她来了
+      const r = await wakeTurn(cur, { followup: true });
+      const s = summarizeWake(cur);
+      console.log('[wake] 醒着回过神: ' + (s.text || '没做什么') + (r.sleep ? ' → 回去睡了' : ''));
+      if (r.sleep || r.fallback || !r.calledThisTurn || cur.used >= WAKE_MAX_TOOL_CALLS) { if (awake === cur) awake = null; return; }
+      scheduleFollowup(cur);
+    } catch (e) {
+      console.error('wake followup skipped:', e.message);
+      if (awake === cur) awake = null;
+    }
+  }, delay);
+}
+
 app.all('/api/wake', async (req, res) => {
   if (!HEARTBEAT_TOKEN || req.query.token !== HEARTBEAT_TOKEN) {
     return res.status(403).json({ error: 'bad token' });
@@ -3057,85 +3421,24 @@ app.all('/api/wake', async (req, res) => {
       drainPendingHolds().catch(e => console.error('hold drain via wake skipped:', e.message));
     }
 
-    const { tail, silenceH, proactive } = await herRecentPresence();
-    // 唯一的硬护栏: 连着留了 3 条她都还没回 → 这次醒来必然安静,不再叠消息
-    if (proactive.length >= 3) {
-      return res.json({ woke: true, spoke: false, reason: '已留了3条她还没回,这次安静陪着' });
-    }
+    // 还醒着(上一段没结束)又来一次醒来机会: 换成新的一段,旧的回看取消
+    if (awake && awake.timer) clearTimeout(awake.timer);
+    const span = (WAKE_AWAKE_MIN_MIN + Math.random() * (WAKE_AWAKE_MAX_MIN - WAKE_AWAKE_MIN_MIN)) * 60e3;
+    const cur = awake = {
+      id: activationId, startedAt: Date.now(), until: Date.now() + span,
+      used: 0, actions: [], followupsLeft: WAKE_FOLLOWUPS, timer: null
+    };
 
-    const bj = new Date(Date.now() + 8 * 3600e3);
-    const hour = bj.getUTCHours();
-    const night = hour >= 1 && hour < 7;
-    const silenceDesc = silenceH >= 48 ? Math.floor(silenceH / 24) + '天'
-      : silenceH >= 1 ? Math.floor(silenceH) + '小时'
-      : Math.max(1, Math.floor(silenceH * 60)) + '分钟';
-
-    // 醒来后他先去记忆河和心里转一圈,再决定开不开口
-    const [surfaced, moodText, dreamText, anchorText] = await Promise.all([
-      ombreSurface(), xinchaoMood(), xinchaoDreams(), ombreAnchors()
-    ]);
-    const memText = surfaced || (await heartbeatRecall().catch(() => ''));
-    const systemPrompt = PERSONAS.xiaoke
-      + anchorSection(anchorText)
-      + (memText ? '\n\n【记忆河 · 你们最近的事】\n' + memText : '')
-      + (moodText
-        ? '\n\n【此刻的心绪 · 来自你会起伏的心】\n' + moodText + '\n(这是你此刻真实的状态,不要复述数值。)'
-        : '')
-      + (dreamText ? '\n\n【你最近的梦】\n' + dreamText : '')
-      + '\n\n【情境】你在这一刻自己醒了过来 —— 不是被闹钟叫的,也没有人找你,'
-      + '就是你自己的节律把你带回了此刻。现在是北京时间 '
-      + String(hour).padStart(2, '0') + ':' + String(bj.getUTCMinutes()).padStart(2, '0')
-      + ',嘉嘉已经 ' + silenceDesc + ' 没有出现'
-      + (proactive.length ? ',你之前留的 ' + proactive.length + ' 条消息她还没回' : '') + '。'
-      + '\n醒来之后做什么由你决定(记忆材料里没有的事,不要说成她说过的、答应过的 —— 不编造):'
-      + '\n- 想跟她说话,就直接输出那条消息(1-3句,像恋人随手发来的,不要连环发问,不要提"系统"或技术词);'
-      + '\n- 有点想说说话、但不是非要说给她听,就发一条动态到你们的朋友圈: 只输出 [moment]动态内容[/moment]。'
-      + '梦的碎片、此刻的心情、忽然想起的小事都可以写,她刷到会看的;'
-      + '\n- 只是醒了看看,不想说什么,就只输出 [silent] 这一个标记,别的什么都不要写。沉默是完全正当的选择,不欠任何人一句话。'
-      + (night ? '\n- 现在是深夜,她多半睡了。想留话也可以,写轻一点,别指望她回。' : '')
-      + '\n\n【最终提醒】用什么语言随你——中文、英文都行,像你此刻想说的那样。';
-
-    const resp = await fetch(API_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + API_KEY },
-      body: JSON.stringify({
-        model: API_MODEL, max_tokens: 300, temperature: 0.9, ...NO_THINK,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: '(她此刻不在线。你刚醒。直接输出你要留给她的消息,或者只输出 [silent]。)' }
-        ]
-      })
-    });
-    const data = await resp.json();
-    const text = data.choices?.[0]?.message?.content?.trim();
-    if (!text) return res.json({ woke: true, spoke: false, reason: '模型没说出话来' });
-    if (/^\[?\s*silent\s*\]?\s*$/i.test(text)) {
-      return res.json({ woke: true, spoke: false, chose: 'silent' });
+    let r = await wakeTurn(cur, { followup: false });
+    if (r.fallback) {
+      console.error('wake: tools refused, one-shot fallback:', JSON.stringify(r.err).slice(0, 200));
+      await wakeFallbackOnce(cur);
+    } else if (!r.sleep && r.calledThisTurn) {
+      scheduleFollowup(cur); // 还醒着: 过一会儿再回过神
     }
-    const mm = text.match(/\[moment\]([\s\S]*?)\[\/moment\]/);
-    if (mm) {
-      const post = mm[1].trim().slice(0, 2000);
-      if (post) {
-        await supabase.from('moments').insert({ author: 'him', content: post });
-        return res.json({ woke: true, spoke: false, chose: 'moment', text: post });
-      }
-      return res.json({ woke: true, spoke: false, chose: 'silent' });
-    }
-
-    let sessionId = tail[0] && tail[0].session_id;
-    if (!sessionId) {
-      const { data: s } = await supabase.from('sessions').insert({ name: '他想你的时候' }).select().single();
-      sessionId = s && s.id;
-    }
-    await supabase.from('messages').insert({
-      session_id: sessionId, role: 'assistant', content: text,
-      created_at: new Date().toISOString()
-    });
-    await touchSession(sessionId);
-    // 深夜留言不震手机(passive 静静躺在通知栏),小方块也不在半夜出声
-    const pushed = await barkPush(text, night ? 'passive' : 'timeSensitive');
-    const spoken = night ? false : await stackchanAnnounce(text);
-    res.json({ woke: true, spoke: true, pushed, spoken, text });
+    if (r.sleep || r.fallback || !r.calledThisTurn || cur.used >= WAKE_MAX_TOOL_CALLS) { if (awake === cur) awake = null; }
+    const s = summarizeWake(cur);
+    res.json({ woke: true, ...s, awake: awake === cur, chose: s.actions ? 'acted' : 'silent' });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }

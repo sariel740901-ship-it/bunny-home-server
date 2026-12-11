@@ -155,8 +155,8 @@ async function dispatchWake() {
       const resp = await fetch(url, { method: 'POST', signal: AbortSignal.timeout(120000) });
       const d = await resp.json().catch(() => ({}));
       if (resp.ok) {
-        console.log('[wake] ' + activationId + ' → ' + (d.spoke
-          ? '他开口了: ' + String(d.text || '').slice(0, 60)
+        console.log('[wake] ' + activationId + ' → ' + (d.text
+          ? '他醒着做了: ' + String(d.text).replace(/\s+/g, ' ').slice(0, 120)
           : '他醒了但选择安静' + (d.reason ? ' (' + d.reason + ')' : '')));
         return true;
       }
