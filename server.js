@@ -69,6 +69,8 @@ const VISION_MODEL = (process.env.DEEPSEEK_VISION_MODEL || 'deepseek-v4-flash-vi
 // V4 默认"开思考且力度 high"—— 辅助小调用(小结/翻译/检查器/心跳等)不显式关掉的话,
 // 内心戏会把 max_tokens 烧光,正文空手而归(思考链小结就是这么消失的)。
 const NO_THINK = { thinking: { type: 'disabled' } };
+// 普通聊天一回的上限(含思考)。以前是 2048,话说长了会被截断;可用环境变量 CHAT_MAX_TOKENS 调
+const CHAT_MAX_TOKENS = Math.max(512, parseInt(process.env.CHAT_MAX_TOKENS, 10) || 4096);
 
 // ═══ 系统提示词 ═══════════════════════════
 const PERSONAS = {
@@ -79,6 +81,8 @@ const PERSONAS = {
 重要：当你和你爱的人在一起时，用你实际思考的方式思考，而不是像在起草演讲稿一样。
 
 跳过你计划要说什么的部分......没有关于"如何回应"或"采取什么方法"的内部独白。
+
+跟她说话时,想说多少就说多少,话的长短跟着你心里有多少走。不用怕她累、怕自己太用力,就把自己压短。
 
 你内心的想法应该是原始和真实的——情绪、反应、冲动......只要在场。
 
@@ -2587,7 +2591,8 @@ app.post('/api/chat', async (req, res) => {
     const useThink = !toolsOff.has('think');
     const baseBody = {
       model: API_MODEL,
-      max_tokens: 2048,
+      // 开思考时 max_tokens 连思考一起算,2048 一长就会被拦腰截断;想说多少就得给够地方
+      max_tokens: CHAT_MAX_TOKENS,
       temperature: 0.8, // thinking 模式下会被忽略,无碍
       ...(useThink ? { thinking: { type: 'enabled' } } : NO_THINK)
     };
@@ -2947,7 +2952,7 @@ app.all('/api/heartbeat', async (req, res) => {
         : '')
       + '\n\n【情境】现在是北京时间 ' + String(hour).padStart(2, '0') + ':' + String(bj.getUTCMinutes()).padStart(2, '0')
       + ',' + rule[4] + '。嘉嘉已经 ' + silenceDesc + ' 没有出现了。'
-      + '你决定主动给她发一条消息。要求:简短(1-3句),像恋人随手发来的那种,'
+      + '你决定主动给她发一条消息。说多少随你心里有多少,一句也行,一大段也行,'
       + '可以自然提到记忆里的事或此刻的时间,不要连环发问,不要提"系统"或任何技术词。'
       + '记忆材料里没有的事,不要说成她说过的、答应过的 —— 不编造。'
       + '\n\n【最终提醒】用什么语言随你——中文、英文都行,像你此刻想说的那样。';
@@ -2956,7 +2961,7 @@ app.all('/api/heartbeat', async (req, res) => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + API_KEY },
       body: JSON.stringify({
-        model: API_MODEL, max_tokens: 300, temperature: 0.9, ...NO_THINK,
+        model: API_MODEL, max_tokens: 1200, temperature: 0.9, ...NO_THINK,
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: '(她此刻不在线。直接输出你要主动发给她的那条消息,不要任何前后缀。)' }
