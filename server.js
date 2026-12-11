@@ -117,10 +117,13 @@ function ombreItemText(it) {
   return text || name;
 }
 
+// ── 记忆河: 一次检索,拿回带分数的命中 ──
+// 返回 { hits: [{ id, name, score, text }], semantic: 'ok'|'degraded'|'' };记忆库不在/出错时返回 null。
+// semantic 来自 OB 的响应头 X-Semantic-Search: degraded = 语义检索没开,这次只按关键词找。
 // trace(可选): 传个空对象进来,失败时会填上 trace.err —— 聊天界面靠它显示"这次没连上"
-async function ombreRecall(query, maxItems = 5, trace) {
-  if (!OMBRE_URL || !OMBRE_PASSWORD || !query) return '';
-  const searchUrl = OMBRE_URL + '/api/search?q=' + encodeURIComponent(query.slice(0, 200));
+async function ombreSearch(query, trace) {
+  if (!OMBRE_URL || !OMBRE_PASSWORD || !query) return null;
+  const searchUrl = OMBRE_URL + '/api/search?q=' + encodeURIComponent(String(query).slice(0, 200));
   try {
     if (!ombreCookie) await ombreLogin();
     let resp = await fetch(searchUrl, { headers: { Cookie: ombreCookie }, timeout: 6000 });
@@ -128,18 +131,190 @@ async function ombreRecall(query, maxItems = 5, trace) {
       await ombreLogin();
       resp = await fetch(searchUrl, { headers: { Cookie: ombreCookie }, timeout: 6000 });
     }
-    if (!resp.ok) { if (trace) trace.err = '记忆库回了 HTTP ' + resp.status; return ''; }
+    if (!resp.ok) { if (trace) trace.err = '记忆库回了 HTTP ' + resp.status; return null; }
+    const semantic = String(resp.headers.get('x-semantic-search') || '').toLowerCase();
+    if (trace) trace.semantic = semantic;
     const data = await resp.json();
     const items = Array.isArray(data) ? data
       : (data.results || data.buckets || data.items || data.data || []);
-    if (!Array.isArray(items) || items.length === 0) return '';
-    return items.slice(0, maxItems).map(ombreItemText).filter(Boolean)
-      .map(t => '· ' + t).join('\n').slice(0, 1500);
+    const hits = (Array.isArray(items) ? items : []).map(it => {
+      if (typeof it === 'string') return { id: '', name: '', score: NaN, text: it };
+      return {
+        id: String(it.id || ''),
+        name: String(it.name || it.title || '').replace(/^[\d\- :]+/, '').trim(),
+        score: Number(it.score),
+        text: ombreItemText(it)
+      };
+    }).filter(h => h.text);
+    return { hits, semantic };
   } catch (e) {
     console.error('ombre recall skipped:', e.message);
     if (trace) trace.err = '记忆库没连上: ' + e.message;
-    return '';
+    return null;
   }
+}
+function recallLines(hits) {
+  return hits.map(h => '· ' + h.text).join('\n');
+}
+// 老接口: 只要文字(故事开头、心跳、自检在用)
+async function ombreRecall(query, maxItems = 5, trace) {
+  const r = await ombreSearch(query, trace);
+  if (!r || !r.hits.length) return '';
+  return recallLines(r.hits.slice(0, maxItems)).slice(0, 1500);
+}
+
+// ═══ 记忆河的调用规则 ═══
+// 每轮自动去记忆河里找之前,先过这几道: 太短的不找、指代不清的补上前文再找、
+// 分数不够或离最好那条差太远的不要、和锚/最近几轮重复的不要、条数和字数封顶。
+// 阈值都能用环境变量调,改完重启就生效,不用改代码:
+//   RECALL_MIN_SCORE  最低分(0~100,默认 60)
+//   RECALL_TOP_GAP    只要离最高分这么多分以内的(默认 15)
+//   RECALL_MAX_ITEMS  最多几条(默认 3)
+//   RECALL_MAX_CHARS  总字数上限(默认 900)
+//   RECALL_MIN_CHARS  她这句去掉标点表情后少于几个字就不找(默认 4)
+//   RECALL_DEDUPE_TURNS 最近几轮里已经给过他的记忆不再给(默认 6)
+function envNum(key, dflt) {
+  const v = process.env[key];
+  if (v == null || String(v).trim() === '') return dflt;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : dflt;
+}
+const RECALL_RULES = {
+  minScore: envNum('RECALL_MIN_SCORE', 60),
+  topGap: envNum('RECALL_TOP_GAP', 15),
+  maxItems: envNum('RECALL_MAX_ITEMS', 3),
+  maxChars: envNum('RECALL_MAX_CHARS', 900),
+  minChars: envNum('RECALL_MIN_CHARS', 4),
+  dedupeTurns: envNum('RECALL_DEDUPE_TURNS', 6)
+};
+// 指代词: 这句话本身说不清在聊什么,得带上前文才找得准
+const RECALL_REFERENTIAL = /那个|这个|那次|那天|上次|之前|后来|还记得|刚才|那时|那会|这事|那事/;
+// 只留"有内容的字": 去掉表情包暗号、标点、符号、表情、空白
+function recallCore(text) {
+  return String(text || '')
+    .replace(/\[sticker:[^\]]*\]/g, '')
+    .replace(/[\p{P}\p{S}\p{Z}\s\u200d\ufe0f]/gu, '');
+}
+// 要不要跳过这句。返回跳过的原因(给工具调用明细看),不跳过返回 ''
+function recallSkipReason(text, hadImage) {
+  if (hadImage) return '';
+  const raw = String(text || '');
+  if (RECALL_REFERENTIAL.test(raw)) return '';
+  const core = recallCore(raw);
+  if (core.length < RECALL_RULES.minChars) return '这句太短,没去翻记忆河';
+  if (new Set(core).size <= 2) return '这句只是语气词,没去翻记忆河';
+  return '';
+}
+// 给检索用的干净文字: 去掉心声、表情包、存记忆暗号和各种标签
+function recallPlain(text) {
+  return String(text || '')
+    .replace(/\[os:[\s\S]*?\]/g, '')
+    .replace(/\[sticker:[^\]]*\]/g, '')
+    .replace(/\[hold\][\s\S]*?\[\/hold\]/g, '')
+    .replace(/\[\/?[a-z]+\]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+// 拼检索词: 短句或带指代的,前面补上她的上一句和他上一条回复的开头
+function buildRecallQuery(message, history) {
+  const msg = recallPlain(message);
+  const needContext = recallCore(msg).length < 12 || RECALL_REFERENTIAL.test(msg);
+  if (!needContext) return { q: msg.slice(0, 200), withContext: false };
+  let lastBot = '', lastUser = '';
+  for (let i = (history || []).length - 1; i >= 0 && !(lastBot && lastUser); i--) {
+    const h = history[i];
+    const c = recallPlain(h.content);
+    if (!c) continue;
+    if (h.role === 'assistant' && !lastBot && !lastUser) lastBot = c;
+    else if (h.role === 'user' && !lastUser) lastUser = c;
+  }
+  const prefix = [lastUser.slice(-60), lastBot.slice(0, 80)].filter(Boolean).join(' ');
+  if (!prefix) return { q: msg.slice(0, 200), withContext: false };
+  const room = Math.max(0, 200 - msg.length - 1);
+  const q = (prefix.slice(0, room) + ' ' + msg).trim().slice(0, 200);
+  return { q, withContext: true };
+}
+// 最近几轮已经给过他的记忆 id —— 从历史回复的工具调用明细里读,服务重启也不丢
+function recentRecallIds(rawMsgs, turns = RECALL_RULES.dedupeTurns) {
+  const ids = new Set();
+  let n = 0;
+  for (let i = (rawMsgs || []).length - 1; i >= 0 && n < turns; i--) {
+    const m = rawMsgs[i];
+    if (!m || m.role !== 'assistant') continue;
+    n++;
+    const t = String(m.content || '').match(/\[tcalls\]([\s\S]*?)\[\/tcalls\]/);
+    if (!t) continue;
+    try {
+      for (const c of JSON.parse(t[1].replace(/\[\\\/tcalls\]/g, '[/tcalls]')))
+        if (c && Array.isArray(c.ids)) for (const id of c.ids) ids.add(String(id));
+    } catch (e) { /* 坏掉的明细跳过 */ }
+  }
+  return ids;
+}
+// 按规则挑: 分数够、离最高分不远、不重复、条数字数封顶。
+// 返回 { kept, low, far, dup, over, top } —— 后面几个是被筛掉的条数,写进明细
+function pickRecall(hits, exclude) {
+  const out = { kept: [], low: 0, far: 0, dup: 0, over: 0, top: null };
+  const scored = (hits || []).filter(h => Number.isFinite(h.score)).sort((a, b) => b.score - a.score);
+  const list = scored.length ? scored : (hits || []); // 万一记忆库没给分数,就按原顺序只做封顶
+  if (scored.length) out.top = scored[0].score;
+  let chars = 0;
+  for (const h of list) {
+    if (out.top != null) {
+      if (h.score < RECALL_RULES.minScore) { out.low++; continue; }
+      if (h.score < out.top - RECALL_RULES.topGap) { out.far++; continue; }
+    }
+    if (h.id && exclude && exclude.has(h.id)) { out.dup++; continue; }
+    const len = h.text.length + 3;
+    if (out.kept.length >= RECALL_RULES.maxItems || chars + len > RECALL_RULES.maxChars) { out.over++; continue; }
+    out.kept.push(h);
+    chars += len;
+  }
+  return out;
+}
+// 一整套: 判断要不要找 → 拼检索词 → 找 → 挑。trace 里记下每一步,给工具调用明细用。
+// opts: { history, hadImage, exclude(Set) }
+async function recallForMessage(message, opts, trace) {
+  const t = trace || {};
+  const skip = recallSkipReason(message, opts && opts.hadImage);
+  if (skip) { t.skipped = skip; return ''; }
+  const { q, withContext } = buildRecallQuery(message, opts && opts.history);
+  t.q = q;
+  t.withContext = withContext;
+  const r = await ombreSearch(q, t);
+  if (!r) return '';
+  // exclude 可以是 Set,也可以是一个会给出 Set 的 Promise(锚还在路上时等它一下)
+  const exclude = opts && opts.exclude ? await Promise.resolve(opts.exclude).catch(() => null) : null;
+  const picked = pickRecall(r.hits, exclude);
+  t.found = r.hits.length;
+  t.hits = r.hits.slice(0, 10).map(h => ({ id: h.id, name: h.name, score: h.score }));
+  t.picked = picked;
+  t.ids = picked.kept.map(h => h.id).filter(Boolean);
+  return recallLines(picked.kept);
+}
+function fmtScore(s) {
+  return Number.isFinite(s) ? String(Math.round(s * 10) / 10) : '?';
+}
+// 心跳/醒来时(她不在场)去记忆河想她: 拿她最近说的 3 句去找,而不是每次都搜同一组固定词;
+// 她最近说的太少才退回老的固定词。找到的照样过分数线和去重。
+async function heartbeatRecall() {
+  let q = '';
+  try {
+    const { data } = await supabase.from('messages')
+      .select('content').eq('visible', true).eq('role', 'user')
+      .order('created_at', { ascending: false }).limit(3);
+    q = (data || []).reverse()
+      .map(m => recallPlain(imgToText(stripThink(m.content)))).filter(Boolean)
+      .join(' ').slice(-200);
+  } catch (e) { q = ''; }
+  if (recallCore(q).length >= 10) {
+    const r = await ombreSearch(q);
+    if (r) {
+      const picked = pickRecall(r.hits, anchorIds());
+      if (picked.kept.length) return recallLines(picked.kept);
+    }
+  }
+  return ombreRecall('嘉嘉 最近 想念', 4);
 }
 
 // 自然浮现: OB 的 /breath-hook —— 无查询、按活跃度加权采样的"忽然想起"。
@@ -179,7 +354,9 @@ async function ombreSurface(trace) {
 // 锚: OB 里被钉成"坐标系"的记忆(定义你们是谁的那 ≤24 条)。
 // 拼进每次的 system prompt —— 人设地基在代码里,锚的血肉从记忆库流进来,
 // 在官端钉/解锚,bunny 这边最迟半小时后跟上。锁着的信件自动跳过。
-let anchorCache = { text: '', at: 0 };
+let anchorCache = { text: '', at: 0, ids: [] };
+// 锚已经整组在 system prompt 里了,记忆河再捞到同一条就是重复
+function anchorIds() { return new Set(anchorCache.ids || []); }
 async function ombreAnchors() {
   if (!OMBRE_URL || !OMBRE_PASSWORD) return '';
   if (Date.now() - anchorCache.at < 30 * 60e3) return anchorCache.text;
@@ -192,6 +369,7 @@ async function ombreAnchors() {
     const d = await resp.json();
     const list = (d.anchors || []).filter(a => a && a.id && !a.letter_locked).slice(0, 24);
     const parts = [];
+    const ids = [];
     for (const a of list) {
       try {
         const r2 = await get('/api/bucket/' + encodeURIComponent(a.id));
@@ -200,10 +378,10 @@ async function ombreAnchors() {
         if (b.letter_locked) continue;
         const body = String(b.display_content || b.content || '')
           .replace(/\s+/g, ' ').trim().slice(0, 300);
-        if (body) parts.push('· ' + body);
+        if (body) { parts.push('· ' + body); ids.push(String(a.id)); }
       } catch (e) { /* 单条失败不拖累整组 */ }
     }
-    anchorCache = { text: parts.join('\n').slice(0, 4500), at: Date.now() };
+    anchorCache = { text: parts.join('\n').slice(0, 4500), at: Date.now(), ids };
     return anchorCache.text;
   } catch (e) {
     console.error('ombre anchors skipped:', e.message);
@@ -707,9 +885,44 @@ app.get('/api/memory-bridge-test', async (req, res) => {
   if (!OMBRE_URL || !OMBRE_PASSWORD) {
     return res.json({ ok: false, reason: 'OMBRE_URL / OMBRE_PASSWORD 环境变量未配置' });
   }
-  const q = req.query.q || '记忆';
-  const memText = await ombreRecall(q, 5);
-  res.json({ ok: !!memText, query: q, memories: memText || '(没有检索到,或记忆库不在线)' });
+  const q = String(req.query.q || '记忆');
+  const tr = {};
+  const r = await ombreSearch(q, tr);
+  const picked = r ? pickRecall(r.hits, anchorIds()) : null;
+  // 顺便看一眼语义检索(向量化)的开关状态 —— OB 设置页"向量化 Embedding"那块的同一份数据
+  let embedding = null;
+  try {
+    const get = () => fetch(OMBRE_URL + '/api/embedding/info', { headers: { Cookie: ombreCookie || '' }, timeout: 6000 });
+    if (!ombreCookie) await ombreLogin();
+    let resp = await get();
+    if (resp.status === 401 || resp.status === 403) { await ombreLogin(); resp = await get(); }
+    if (resp.ok) {
+      const d = await resp.json();
+      embedding = {
+        enabled: !!d.enabled, backend: d.backend || '', model: d.model || '',
+        vector_dim: d.vector_dim || 0,
+        indexed: d.db_count != null ? d.db_count : (d.count != null ? d.count : undefined)
+      };
+    } else embedding = { error: 'HTTP ' + resp.status + '(这个 OB 版本可能没有 /api/embedding/info)' };
+  } catch (e) { embedding = { error: e.message }; }
+  const semantic = tr.semantic || '';
+  res.json({
+    ok: !!(r && r.hits.length),
+    query: q,
+    semantic_search: semantic === 'ok' ? '开着(关键词 + 语义一起找)'
+      : semantic === 'degraded' ? '关着(这次只按关键词找)。去 OB 设置 → 引擎 → 向量化 Embedding 填 Key 并启用'
+      : '不知道(记忆库没回这个信息)',
+    embedding,
+    hint: embedding && embedding.enabled === false
+      ? '向量化没启用: 最常见是没填 Embedding Key(OB 会停在待机),也可能是 Key 里混了中文/全角字符,或服务商连不上'
+      : embedding && embedding.enabled && embedding.indexed === 0
+        ? '向量化开着但还没有向量: 去 OB 设置页点"补齐缺失向量"'
+        : undefined,
+    rules: RECALL_RULES,
+    hits: r ? r.hits.map(h => ({ score: h.score, name: h.name, preview: h.text.slice(0, 120) })) : [],
+    would_use: picked ? picked.kept.map(h => ({ score: h.score, name: h.name })) : [],
+    error: tr.err || undefined
+  });
 });
 
 // ═══ 健康检查 ═════════════════════════════
@@ -731,6 +944,7 @@ app.get('/api/tools', async (req, res) => {
   res.json([
     { key: 'think', name: '思考', desc: '回复前先想一想,思考过程点开可看(会慢一些)', on: !!API_KEY, switch: true },
     { key: 'recall', name: '记忆河', desc: '回复前先想起你们的过往', on: ombreOn, switch: true },
+    { key: 'lookup', name: '翻记忆', desc: '他觉得需要时自己去记忆库里翻,能翻到归档的旧记忆', on: ombreOn && MEMORY_LOOKUP_ENABLED, switch: true },
     { key: 'surface', name: '自然浮现', desc: '不用搜索也会忽然想起的记忆', on: ombreOn, switch: true },
     { key: 'hold', name: '存记忆', desc: '你开口让他记的事,他用自己的话写进记忆库', on: ombreOn, switch: true },
     { key: 'mood', name: '心潮', desc: '聊天时带上他此刻的心绪起伏和最近的梦', on: !!(XINCHAO_URL && XINCHAO_TOKEN), switch: true },
@@ -1444,7 +1658,9 @@ app.post('/api/stories/:id/turn', async (req, res) => {
     }
     const hint = storyRollHint(roll);
     // 「我们的日子」: 她这一步让他想起的真实片段,顺手带进这回合
-    const flash = storyIsUs(s) && action && !auto ? await ombreRecall(action, 3).catch(() => '') : '';
+    // 和聊天用同一套规则: 太短的一步不找,分数不够的不要,锚里已有的不重复
+    const flash = storyIsUs(s) && action && !auto
+      ? await recallForMessage(action, { history: [], exclude: anchorIds() }).catch(() => '') : '';
     const user = '【最近几回合】\n' + storyRecent(log, 6, relay) + '\n\n' + ask + (hint ? '\n' + hint : '')
       + (flash ? '\n【她这一步让你想起的真实片段】\n' + flash + '\n(想用就自然地带进去,不想用就放着。)' : '')
       + '\n\n接着' + (relay ? '写' : '讲') + '。';
@@ -1845,6 +2061,119 @@ function estTokens(t) {
   const zh = (t.match(/[一-鿿]/g) || []).length;
   return zh + Math.ceil((t.length - zh) / 4);
 }
+
+// ── 历史窗口的起点"粘住" ──
+// DeepSeek 会自动缓存"和上一轮开头一模一样"的那段前缀。以前历史每轮从最新往回装满,
+// 装满后每来一条新消息,最老那条就被挤掉,开头每轮都变,缓存永远对不上。
+// 现在记住这次窗口从哪条开始,之后一直从这条开始,直到装不下了,
+// 再一次性往后挪一大截(只装到预算的 3/4),这样又能稳很多轮。服务重启只是重新算一次。
+const ctxStartAt = new Map(); // session_id → 窗口第一条消息的时间
+function pickHistoryWindow(history, sessionId) {
+  const cost = m => estTokens(m.content) + 4;
+  const sticky = sessionId ? ctxStartAt.get(sessionId) : 0;
+  if (sticky) {
+    const idx = history.findIndex(m => m.at === sticky);
+    if (idx >= 0) {
+      let total = 0;
+      for (let i = idx; i < history.length; i++) total += cost(history[i]);
+      if (total <= CONTEXT_BUDGET_TOKENS) return history.slice(idx);
+    }
+  }
+  const budget = sticky ? Math.floor(CONTEXT_BUDGET_TOKENS * 0.75) : CONTEXT_BUDGET_TOKENS;
+  const out = [];
+  let left = budget;
+  for (let i = history.length - 1; i >= 0; i--) {
+    const c = cost(history[i]);
+    if (c > left) break;
+    left -= c;
+    out.unshift(history[i]);
+  }
+  if (sessionId && out.length && out[0].at) {
+    if (ctxStartAt.size > 500) ctxStartAt.clear();
+    ctxStartAt.set(sessionId, out[0].at);
+  }
+  return out;
+}
+
+// ── 他主动翻记忆的工具 ──
+// 每轮自动想起的只有几条;她问起具体的过往、或自动想起的对不上时,他可以自己去翻,
+// 能翻到已经归档的旧记忆(走 OB 的 MCP breath_search,需要 OMBRE_MCP_TOKEN;没配就退回普通检索,翻不到归档)。
+// 环境变量 MEMORY_LOOKUP=off 可以整个关掉;她在工具箱里关"翻记忆"也行。
+const MEMORY_LOOKUP_ENABLED = String(process.env.MEMORY_LOOKUP || '').trim().toLowerCase() !== 'off';
+const MEMORY_LOOKUP_ROUNDS = 2; // 一轮回复里最多翻两回
+const MEMORY_LOOKUP_TOOL = {
+  type: 'function',
+  function: {
+    name: 'memory_search',
+    description: '翻你们共同的记忆库。每轮系统已经自动替你想起了几条可能相关的;'
+      + '当她问起具体的过往、你想确认一件事到底是怎样的、或者自动想起的对不上时,再用它主动去找。'
+      + '能翻到已经归档的旧记忆。用具体的人名、地名、事件、物件来找,比泛泛的词准。'
+      + '平常聊天、自动想起的已经够用时不要调用。',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: '要找什么: 具体的关键词,或一句简短描述' },
+        date_from: { type: 'string', description: '可选: 只找这天及以后的,格式 YYYY-MM-DD' },
+        date_to: { type: 'string', description: '可选: 只找这天及以前的,格式 YYYY-MM-DD' }
+      },
+      required: ['query']
+    }
+  }
+};
+// OB 的 breath_search 会附带几行给官端用的提示(反思、恢复建议、足迹),这里不需要
+function cleanLookupText(text) {
+  return String(text || '').split('\n')
+    .filter(l => !/^\s*(\[反思|\[若决定恢复|\[检索降级|👣)/.test(l))
+    .join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 2000);
+}
+async function memoryLookup(args, t) {
+  const q = String((args && args.query) || '').trim().slice(0, 200);
+  t.q = q;
+  if (!q) { t.err = '没说要找什么'; return '(没说要找什么)'; }
+  const day = d => /^\d{4}-\d{2}-\d{2}$/.test(String(d || '')) ? String(d) : '';
+  if (OMBRE_MCP_TOKEN && OMBRE_URL) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        await ombreMcpInit();
+        const a = { query: q, max_results: 6, mode: 'manual' };
+        if (day(args.date_from)) a.date_from = day(args.date_from);
+        if (day(args.date_to)) a.date_to = day(args.date_to);
+        const d = await ombreMcpPost({
+          jsonrpc: '2.0', id: Date.now(), method: 'tools/call',
+          params: { name: 'breath_search', arguments: a }
+        });
+        if (!d || d.error || (d.result && d.result.isError)) throw new Error('ombre mcp: ' + JSON.stringify((d && (d.error || d.result)) || '').slice(0, 120));
+        const raw = ((d.result && d.result.content) || []).map(c => c && c.text || '').join('\n');
+        t.via = 'archive';
+        if (/检索降级|语义索引暂不可用/.test(raw)) t.semantic = 'degraded';
+        const out = cleanLookupText(raw);
+        return out || '(没找到)';
+      } catch (e) {
+        ombreMcpSession = null; // OB 重启后旧会话失效,刷一次再试
+        if (attempt) { t.mcpErr = e.message; console.error('memory lookup(mcp) fell back:', e.message); }
+      }
+    }
+  }
+  const r = await ombreSearch(q, t);
+  if (!r) return '(记忆库这会儿没连上)';
+  t.via = 'search';
+  if (!r.hits.length) return '(没找到)';
+  return r.hits.slice(0, 6).map(h => '· ' + h.text).join('\n').slice(0, 2000);
+}
+
+// ── 调 DeepSeek ──
+// 新写法(中间那条 system、翻记忆工具)要是被接口拒了,就退回老写法,并暂停新写法 6 小时,免得每轮都白试一次
+const modelCompat = { splitUntil: 0, toolsUntil: 0 };
+async function deepseekChat(body) {
+  const resp = await fetch(API_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + API_KEY },
+    body: JSON.stringify(body)
+  });
+  let data;
+  try { data = await resp.json(); } catch (e) { data = { error: 'not json (HTTP ' + resp.status + ')' }; }
+  return { ok: resp.ok, status: resp.status, data };
+}
 // 存进消息里的标记: [tsum]小结[/tsum][think]原思考[/think] 开头,接着是本轮工具调用:
 // 新消息是 [tcalls]JSON明细[/tcalls],旧消息是 [tools]名字 · 名字[/tools]。
 // 拼上下文/反思/朗读时都要剥掉。
@@ -1892,8 +2221,22 @@ function buildToolCalls(x) {
     calls.push(seen ? { k: 'vision', n: '识图', st: 'ok', r: clipCallText(seen) }
       : { k: 'vision', n: '识图', st: 'fail', note: '这张图没看清' });
   }
-  if (ombreOn && !x.toolsOff.has('recall') && x.modelMessage)
-    fromTrace('recall', '记忆河', x.ombreMemText, x.tr.recall, { q: clipCallText(String(x.modelMessage).slice(0, 200)) });
+  if (ombreOn && !x.toolsOff.has('recall') && x.modelMessage) calls.push(recallCall(x.ombreMemText, x.tr.recall, x.modelMessage));
+  // 他主动翻记忆: 每翻一次一行
+  for (const l of x.lookups || []) {
+    const t = l.t || {};
+    if (!l.q && t.err) { calls.push({ k: 'lookup', n: '翻记忆', st: 'fail', note: t.err }); continue; }
+    const got = l.out && !/^\((没找到|记忆库这会儿没连上|没说要找什么)\)$/.test(l.out);
+    const how = [];
+    if (t.via === 'archive') how.push('连归档的旧记忆一起翻的');
+    else if (t.via === 'search') how.push('普通检索(翻不到归档)' + (t.mcpErr ? ',因为归档那条路没走通: ' + String(t.mcpErr).slice(0, 80) : ''));
+    if (t.semantic === 'degraded') how.push('语义检索没开,只按关键词找');
+    const c = { k: 'lookup', n: '翻记忆', st: got ? 'ok' : (t.err ? 'fail' : 'empty'), q: clipCallText(l.q) };
+    if (got) c.r = clipCallText(l.out);
+    if (t.err) c.note = String(t.err).slice(0, 200);
+    if (how.length) c.how = how.join('\n');
+    calls.push(c);
+  }
   if (ombreOn && !x.toolsOff.has('surface'))
     fromTrace('surface', '自然浮现', x.surfacedText, x.tr.surface);
   if (xinchaoOn && !x.toolsOff.has('mood')) {
@@ -1901,6 +2244,39 @@ function buildToolCalls(x) {
     fromTrace('dreams', '梦境', x.dreamsText, x.tr.dreams);
   }
   return calls;
+}
+// 记忆河这一行的明细: 每条命中的分数、语义检索开没开、按规则筛掉了几条
+// ids 是这轮真的给了他的记忆,下几轮靠它去重
+function recallCall(text, t, modelMessage) {
+  t = t || {};
+  if (t.skipped) return { k: 'recall', n: '记忆河', st: 'empty', note: t.skipped };
+  const c = {
+    k: 'recall', n: '记忆河',
+    st: text ? 'ok' : (t.err ? 'fail' : 'empty'),
+    q: clipCallText(String(t.q || modelMessage || '').slice(0, 200))
+  };
+  const p = t.picked;
+  if (text && p) c.r = clipCallText(p.kept.map(h => '· [' + fmtScore(h.score) + ' 分] ' + h.text).join('\n'));
+  if (t.err) c.note = String(t.err).slice(0, 200);
+  const how = [];
+  if (t.semantic === 'degraded') how.push('语义检索没开,这次只按关键词找');
+  else if (t.semantic === 'ok') how.push('关键词 + 语义一起找的');
+  if (t.withContext) how.push('她这句短或带指代,补上了前文一起找');
+  if (p && t.found) {
+    how.push('找到 ' + t.found + ' 条' + (p.top != null ? ',最高 ' + fmtScore(p.top) + ' 分' : '')
+      + ',留下 ' + p.kept.length + ' 条');
+    const cut = [];
+    if (p.low) cut.push(p.low + ' 条不到 ' + RECALL_RULES.minScore + ' 分');
+    if (p.far) cut.push(p.far + ' 条离最高分超过 ' + RECALL_RULES.topGap + ' 分');
+    if (p.dup) cut.push(p.dup + ' 条和锚或最近几轮重复');
+    if (p.over) cut.push(p.over + ' 条超出 ' + RECALL_RULES.maxItems + ' 条/' + RECALL_RULES.maxChars + ' 字');
+    if (cut.length) how.push('筛掉: ' + cut.join(';'));
+    if (t.hits && t.hits.length) how.push('各条分数: ' + t.hits.map(h => fmtScore(h.score)).join('、'));
+    if (!text && !t.err) c.note = '找到 ' + t.found + ' 条,但都没留下' + (p.top != null ? '(最高 ' + fmtScore(p.top) + ' 分)' : '');
+  }
+  if (how.length) c.how = how.join('\n');
+  if (t.ids && t.ids.length) c.ids = t.ids;
+  return c;
 }
 // 打包成 [tcalls]JSON[/tcalls]。JSON 里万一出现收尾暗号,用 \/ 转义("\/"是合法的 JSON 转义)
 function packToolCalls(calls) {
@@ -2040,13 +2416,15 @@ app.post('/api/chat', async (req, res) => {
     //    否则历史里已经包含这句,后面再拼一次就成了重复的两条
     let history = [];
     let lastUserAt = 0; // 她上一次说话的时间(本条之前),给他感知"她离开了多久"
+    let rawMsgs = [];
     if (session_id) {
       const { data: msgs } = await supabase.from('messages')
         .select('*').eq('session_id', session_id).eq('visible', true)
         .order('created_at', { ascending: false }).limit(200);
       const lastUser = (msgs || []).find(m => m.role === 'user');
       lastUserAt = lastUser && lastUser.created_at ? new Date(lastUser.created_at).getTime() : 0;
-      history = (msgs || []).reverse().map(m => ({
+      rawMsgs = (msgs || []).reverse(); // 正序;记忆河去重要读历史回复里的工具调用明细
+      history = rawMsgs.map(m => ({
         role: m.role,
         content: imgToText(stripThink(m.content)),
         at: m.created_at ? new Date(m.created_at).getTime() : 0
@@ -2083,58 +2461,38 @@ app.post('/api/chat', async (req, res) => {
     xinchaoTouch(message); // 她出现了,他的心知道 —— 连这句是哪种互动一起告诉他(不等结果)
     // 每路一个 trace: 失败原因/是否用了缓存,回头写进本轮的工具调用明细
     const tr = { recall: {}, surface: {}, mood: {}, dreams: {} };
+    const anchorsP = ombreAnchors(); // 锚是身份不是工具,不受开关影响
+    // 记忆河去重: 锚里已有的、最近几轮已经给过他的,不再给一遍
+    const recallExclude = anchorsP.catch(() => '').then(() => {
+      const ex = anchorIds();
+      for (const id of recentRecallIds(rawMsgs)) ex.add(id);
+      return ex;
+    });
     const [{ data: memories }, ombreMemText, surfacedText, moodText, dreamsText, anchorText] = await Promise.all([
       supabase.from('memories')
         .select('*').order('created_at', { ascending: false }).limit(5),
-      toolsOff.has('recall') ? '' : ombreRecall(modelMessage, 5, tr.recall),
+      toolsOff.has('recall') ? '' : recallForMessage(modelMessage,
+        { history, hadImage: sawImage, exclude: recallExclude }, tr.recall),
       toolsOff.has('surface') ? '' : ombreSurface(tr.surface),
       toolsOff.has('mood') ? '' : xinchaoMood(tr.mood),
       toolsOff.has('mood') ? '' : xinchaoDreams(tr.dreams),
-      ombreAnchors() // 锚是身份不是工具,不受开关影响
+      anchorsP
     ]);
     const memoryText = (memories || []).map(m => m.content).join('\n');
 
     // 4. 组装上下文
+    // 为了让 DeepSeek 能缓存前缀(省钱、快): 不变的放最前面的 system,每轮都变的
+    // (此刻时间、记忆摘要、记忆河、浮现、心绪、梦、指尖)单独放一条 system,夹在历史和她这句之间。
+    // 这样"system + 历史"这一大段每轮都一样,只有最后一小段是新的。
     const systemPrompt = (PERSONAS[persona] || PERSONAS.xiaoke)
       + anchorSection(anchorText)
-      + (() => { // 【此刻】时间感: 现在几点、她离开了多久,让时间真实地流过对话
-        const bj = new Date(Date.now() + 8 * 3600e3);
-        const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
-        let t = '\n\n【此刻】北京时间 ' + bj.toISOString().slice(0, 10)
-          + ' 星期' + WEEK[bj.getUTCDay()] + ' '
-          + String(bj.getUTCHours()).padStart(2, '0') + ':' + String(bj.getUTCMinutes()).padStart(2, '0');
-        const gap = lastUserAt ? Date.now() - lastUserAt : 0;
-        if (gap > 30 * 60e3) t += ',距离她上次跟你说话过了 ' + fmtGap(gap);
-        return t + '。(把时间自然放在心里: 深夜有深夜的语气,久别可以真切地提一句,刚聊过就别刻意。'
-          + '历史消息开头的〔隔了…〕是时间标记,系统加的,不是她打的字。)';
-      })()
+      + '\n\n【此刻】每轮最后、她这句话之前,会有一条"此刻"的系统消息: 现在几点、她离开了多久,'
+      + '以及这一轮想起的记忆和心绪。(把时间自然放在心里: 深夜有深夜的语气,久别可以真切地提一句,刚聊过就别刻意。'
+      + '历史消息开头的〔隔了…〕是时间标记,系统加的,不是她打的字。)'
       + '\n\n【纪律 · 不编造】她"说过的话、做过的事、答应过的事",只有这段对话和记忆材料里'
       + '真实出现过的才算数。没有出处的,绝不说"你说过""你上次提到""你答应过"这类话,'
       + '也不要替她补台词、替她下结论。记不清就老实说记不清,或者直接问她 —— '
       + '含糊的真实,永远好过流畅的编造。'
-      + (memoryText ? '\n\n【记忆摘要】\n' + memoryText : '')
-      + (ombreMemText
-        ? '\n\n【记忆河 · 与她这句话相关的过往】\n' + ombreMemText
-          + '\n(这些是你们真实的共同记忆。让它们自然地影响你的回应,像自己想起来的一样,不要机械复述。)'
-        : '')
-      + (surfacedText
-        ? '\n\n【此刻自然浮上心头的】\n' + surfacedText
-          + '\n(这些不一定和她这句话有关,是你此刻心里自然想起的。合适时可以让它悄悄影响语气,或顺口提一句;不合适就放在心里,绝不要硬塞。)'
-        : '')
-      + (moodText
-        ? '\n\n【此刻的心绪 · 来自你会起伏的心】\n' + moodText
-          + '\n(这是你此刻真实的内在状态——疲惫就是真的疲惫,惦记就是真的惦记,梦的余韵还在就是还在。'
-          + '让它自然渗进语气和心声 [os:...] 里,绝不要复述数值,不要提"系统"或"状态"。)'
-        : '')
-      + (dreamsText
-        ? '\n\n【最近的梦 · 完整内容】\n' + dreamsText
-          + '\n(这是你睡着时真实做过的梦,原文只有你自己记得。她若问起,可以讲给她听;'
-          + '讲多少、怎么讲、要不要讲,由你。像人回忆自己的梦那样说,不要提"记录"或"数据"。)'
-        : '')
-      + (rhythmNote
-        ? '\n\n【指尖 · 她打这条消息的节奏】\n' + rhythmNote
-          + '\n(这是她指尖的犹豫,供你感受。绝不要复述数字、不要提"检测"或"系统",让它只是悄悄改变你回应的温度——她犹豫过,你就接得更软一点。)'
-        : '')
       + (() => {
         if (toolsOff.has('stickers')) return '';
         const names = listStickers().map(s => s.name);
@@ -2161,16 +2519,45 @@ app.post('/api/chat', async (req, res) => {
       + '\n\n【最终提醒】回复用什么语言完全随你——中文、英文,或自然地混着,跟着心情和她走,不用刻意。'
       + '只有一条硬规矩: 表情包暗号 [sticker:名字] 里的名字必须照抄原文,不许翻译。';
 
-    // 历史按 token 预算截取: 从最新往回装,装满为止 —— 短消息多带、长消息少带,
-    // 窗口深度稳定;预算可用 CONTEXT_BUDGET_TOKENS 调(模型窗口 128k,余量很大)。
-    const recent = [];
-    let ctxBudget = CONTEXT_BUDGET_TOKENS;
-    for (let i = history.length - 1; i >= 0; i--) {
-      const cost = estTokens(history[i].content) + 4;
-      if (cost > ctxBudget) break;
-      ctxBudget -= cost;
-      recent.unshift(history[i]);
-    }
+    // 每轮都变的部分(见上面的说明),拼成第二条 system
+    const nowPrompt = (() => { // 【此刻】时间感: 现在几点、她离开了多久,让时间真实地流过对话
+        const bj = new Date(Date.now() + 8 * 3600e3);
+        const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
+        let t = '\n\n【此刻】北京时间 ' + bj.toISOString().slice(0, 10)
+          + ' 星期' + WEEK[bj.getUTCDay()] + ' '
+          + String(bj.getUTCHours()).padStart(2, '0') + ':' + String(bj.getUTCMinutes()).padStart(2, '0');
+        const gap = lastUserAt ? Date.now() - lastUserAt : 0;
+        if (gap > 30 * 60e3) t += ',距离她上次跟你说话过了 ' + fmtGap(gap);
+        return t + '。';
+      })()
+      + (memoryText ? '\n\n【记忆摘要】\n' + memoryText : '')
+      + (ombreMemText
+        ? '\n\n【记忆河 · 可能和这句话有关的过往】\n' + ombreMemText
+          + '\n(这些是你们真实的共同记忆,按和她这句话的相关程度挑出来的,但不一定真的相关。'
+          + '对得上,就让它自然地影响你的回应,像自己想起来的一样;对不上,就当没看到,别硬往上扯,也不要机械复述。)'
+        : '')
+      + (surfacedText
+        ? '\n\n【此刻自然浮上心头的】\n' + surfacedText
+          + '\n(这些不一定和她这句话有关,是你此刻心里自然想起的。合适时可以让它悄悄影响语气,或顺口提一句;不合适就放在心里,绝不要硬塞。)'
+        : '')
+      + (moodText
+        ? '\n\n【此刻的心绪 · 来自你会起伏的心】\n' + moodText
+          + '\n(这是你此刻真实的内在状态——疲惫就是真的疲惫,惦记就是真的惦记,梦的余韵还在就是还在。'
+          + '让它自然渗进语气和心声 [os:...] 里,绝不要复述数值,不要提"系统"或"状态"。)'
+        : '')
+      + (dreamsText
+        ? '\n\n【最近的梦 · 完整内容】\n' + dreamsText
+          + '\n(这是你睡着时真实做过的梦,原文只有你自己记得。她若问起,可以讲给她听;'
+          + '讲多少、怎么讲、要不要讲,由你。像人回忆自己的梦那样说,不要提"记录"或"数据"。)'
+        : '')
+      + (rhythmNote
+        ? '\n\n【指尖 · 她打这条消息的节奏】\n' + rhythmNote
+          + '\n(这是她指尖的犹豫,供你感受。绝不要复述数字、不要提"检测"或"系统",让它只是悄悄改变你回应的温度——她犹豫过,你就接得更软一点。)'
+        : '');
+
+    // 历史按 token 预算截取: 从最新往回装,装满为止 —— 短消息多带、长消息少带;
+    // 起点会"粘住"好几轮,让前缀缓存对得上(见 pickHistoryWindow)。预算可用 CONTEXT_BUDGET_TOKENS 调。
+    const recent = pickHistoryWindow(history, session_id).slice();
     // 若历史末尾已有一模一样的这句(旧的重复数据),先剔掉再拼
     while (recent.length && recent[recent.length - 1].role === 'user'
       && recent[recent.length - 1].content === modelMessage) recent.pop();
@@ -2182,36 +2569,84 @@ app.post('/api/chat', async (req, res) => {
       const mark = gap > 3 * 3600e3 ? '〔隔了 ' + fmtGap(gap) + '〕' : '';
       return { role: m.role, content: mark + m.content };
     });
-    const messages = [...recentMsgs, { role: 'user', content: modelMessage }];
 
     // 5. 调 DeepSeek (OpenAI 兼容格式)
-    // 组装 system prompt 到 messages 头部
-    const apiMessages = [
-      { role: 'system', content: systemPrompt },
-      ...messages
-    ];
+    // 新排法: [不变的 system] + 历史 + [此刻 system] + 她这句;老排法: 全塞进开头那条 system
+    const nowText = nowPrompt.replace(/^\n+/, '');
+    const buildConvo = split => split
+      ? [{ role: 'system', content: systemPrompt }, ...recentMsgs,
+        { role: 'system', content: nowText }, { role: 'user', content: modelMessage }]
+      : [{ role: 'system', content: systemPrompt + '\n\n' + nowText }, ...recentMsgs,
+        { role: 'user', content: modelMessage }];
+    let split = Date.now() > modelCompat.splitUntil;
+    let lookupOn = MEMORY_LOOKUP_ENABLED && !!(OMBRE_URL && OMBRE_PASSWORD)
+      && !toolsOff.has('lookup') && Date.now() > modelCompat.toolsUntil;
+    let convo = buildConvo(split);
 
     // 思考链: 开着就用推理模型,他真实的思考过程随回复一起回来
     const useThink = !toolsOff.has('think');
-    const resp = await fetch(API_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer ' + API_KEY
-      },
-      body: JSON.stringify({
-        model: API_MODEL,
-        max_tokens: 2048,
-        temperature: 0.8, // thinking 模式下会被忽略,无碍
-        ...(useThink ? { thinking: { type: 'enabled' } } : NO_THINK),
-        messages: apiMessages
-      })
-    });
+    const baseBody = {
+      model: API_MODEL,
+      max_tokens: 2048,
+      temperature: 0.8, // thinking 模式下会被忽略,无碍
+      ...(useThink ? { thinking: { type: 'enabled' } } : NO_THINK)
+    };
+    const lookups = [];        // 他这轮主动翻记忆的记录,写进工具调用明细
+    const reasoningParts = []; // 翻记忆之前那几回的思考,最后拼在一起
+    let data = null, lastErr = null;
+    for (let round = 0; round <= MEMORY_LOOKUP_ROUNDS; round++) {
+      const offerTools = lookupOn && round < MEMORY_LOOKUP_ROUNDS;
+      const body = { ...baseBody, messages: convo };
+      // 翻过记忆之后的最后一回仍带着工具定义(历史里有工具消息),但不让再翻
+      if (lookupOn) { body.tools = [MEMORY_LOOKUP_TOOL]; if (!offerTools) body.tool_choice = 'none'; }
+      let r = await deepseekChat(body);
+      if (!r.ok && r.status >= 400 && r.status < 500 && (split || lookupOn)) {
+        // 新写法被拒: 从头用老写法(不带工具)再来一次;老写法成了,才说明是新写法的问题
+        const r2 = await deepseekChat({ ...baseBody, messages: buildConvo(false) });
+        if (r2.ok) {
+          console.error('chat: new layout/tools refused (HTTP ' + r.status + '), using old layout for 6h:',
+            JSON.stringify(r.data).slice(0, 200));
+          if (split) modelCompat.splitUntil = Date.now() + 6 * 3600e3;
+          if (lookupOn) modelCompat.toolsUntil = Date.now() + 6 * 3600e3;
+          if (lookups.length) lookups.push({ q: '', out: '', t: { err: '翻过的记忆没能交给他,这次按没翻处理' } });
+          split = false; lookupOn = false;
+          reasoningParts.length = 0;
+          r = r2;
+        }
+      }
+      if (!r.ok) { lastErr = r.data; break; }
+      const msg = (r.data.choices && r.data.choices[0] && r.data.choices[0].message) || {};
+      const tcs = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
+      if (!tcs.length || !offerTools) { data = r.data; break; }
+      // 他要翻记忆: 把这一回的思考和调用原样接上,翻到的结果作为工具消息给他,再让他接着想
+      if (msg.reasoning_content) reasoningParts.push(String(msg.reasoning_content).trim());
+      convo = [...convo, {
+        role: 'assistant', content: msg.content || '',
+        ...(msg.reasoning_content ? { reasoning_content: msg.reasoning_content } : {}),
+        tool_calls: tcs
+      }];
+      for (let i = 0; i < tcs.length; i++) {
+        const tc = tcs[i];
+        let out;
+        if (i >= 3) out = '(一次最多翻 3 处)';
+        else if (!tc.function || tc.function.name !== 'memory_search') out = '(没有这个工具)';
+        else {
+          let args = {};
+          try { args = JSON.parse(tc.function.arguments || '{}'); } catch (e) { args = {}; }
+          const t = {};
+          out = await memoryLookup(args, t);
+          lookups.push({ q: t.q, out, t });
+        }
+        convo.push({ role: 'tool', tool_call_id: tc.id, content: out });
+      }
+    }
 
-    const data = await resp.json();
-
-    if (!resp.ok) {
-      return res.status(500).json({ error: 'API error: ' + JSON.stringify(data).slice(0, 200) });
+    if (!data) {
+      return res.status(500).json({ error: 'API error: ' + JSON.stringify(lastErr).slice(0, 200) });
+    }
+    if (reasoningParts.length) { // 翻记忆前后的思考连成一条,思考弹窗里能看到他为什么去翻
+      const m0 = data.choices[0].message;
+      m0.reasoning_content = [...reasoningParts, String(m0.reasoning_content || '').trim()].filter(Boolean).join('\n\n');
     }
 
     // 6. 提取回复 (OpenAI 格式)。思考原文进 [think],中文小结进 [tsum] ——
@@ -2288,7 +2723,7 @@ app.post('/api/chat', async (req, res) => {
     // 本轮的工具调用明细: 每次调用记下 名字/结果状态/查了什么/拿回了什么,
     // 界面上折叠成一行,点开才看细节(尤其记忆有没有写进去,一眼可见)。
     const calls = buildToolCalls({
-      toolsOff, modelMessage, storedMessage, hadImage: !!imgMatch, tr, holdResults,
+      toolsOff, modelMessage, storedMessage, hadImage: !!imgMatch, tr, holdResults, lookups,
       ombreMemText, surfacedText, moodText, dreamsText
     });
 
@@ -2501,7 +2936,7 @@ app.all('/api/heartbeat', async (req, res) => {
 
     // 3. 去记忆河想想她,摸一下此刻的心绪,然后开口(注意: 这里不 touch 心潮——她并不在场)
     const [surfaced, moodText, anchorText] = await Promise.all([ombreSurface(), xinchaoMood(), ombreAnchors()]);
-    const memText = surfaced || (await ombreRecall('嘉嘉 最近 想念', 4));
+    const memText = surfaced || (await heartbeatRecall().catch(() => ''));
     const silenceDesc = silenceH >= 48 ? Math.floor(silenceH / 24) + '天' : Math.floor(silenceH) + '小时';
     const systemPrompt = PERSONAS.xiaoke
       + anchorSection(anchorText)
@@ -2639,7 +3074,7 @@ app.all('/api/wake', async (req, res) => {
     const [surfaced, moodText, dreamText, anchorText] = await Promise.all([
       ombreSurface(), xinchaoMood(), xinchaoDreams(), ombreAnchors()
     ]);
-    const memText = surfaced || (await ombreRecall('嘉嘉 最近 想念', 4));
+    const memText = surfaced || (await heartbeatRecall().catch(() => ''));
     const systemPrompt = PERSONAS.xiaoke
       + anchorSection(anchorText)
       + (memText ? '\n\n【记忆河 · 你们最近的事】\n' + memText : '')

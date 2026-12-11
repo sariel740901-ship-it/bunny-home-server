@@ -847,7 +847,7 @@ function legacyCalls(text){
     return {k:s,n:s,st:'ok',old:!0};
   });
 }
-const TC_EMPTY={recall:'没想起相关的',surface:'这会儿没浮上什么',mood:'没拿到心绪',dreams:'最近没做梦',vision:'没看清'};
+const TC_EMPTY={recall:'没想起相关的',lookup:'没翻到',surface:'这会儿没浮上什么',mood:'没拿到心绪',dreams:'最近没做梦',vision:'没看清'};
 function tcFirstLine(t){return String(t||'').split('\n').map(x=>x.replace(/^[·\s]+/,'').trim()).find(Boolean)||'';}
 function tcBrief(c){
   if(c.st==='fail')return c.note||'没成';
@@ -872,9 +872,10 @@ function tcBody(c){
     b.appendChild(kk);b.appendChild(vv);
   };
   if(c.old){add('说明','这是改版前的消息,当时只记了用到哪些工具,没留明细。'+(c.note?'\n'+c.note:''));return b;}
-  add(c.k==='recall'?'拿她这句去找':'查了',c.q);
+  add(c.k==='recall'?'拿去找的':c.k==='lookup'?'他想找的':'查了',c.q);
   add(c.k==='hold'?'写进去的':'拿回来的',c.r||(c.st==='empty'?(TC_EMPTY[c.k]||'什么也没有'):''));
   add(c.st==='fail'?'没成的原因':'补充',c.note);
+  add('怎么找、怎么挑的',c.how);
   return b;
 }
 // 整组: 默认折成一行;连着的同一种调用(比如一次存了两条记忆)并成一行,标 ×2

@@ -14,9 +14,14 @@
    cp .env.example .env
    ```
 
-4. 编辑 `.env`，填两个必填项：
+4. 编辑 `.env`，填这几项：
    - `OMBRE_COMPRESS_API_KEY` — 去 [Google AI Studio](https://aistudio.google.com/apikey) 免费申请一个 key
    - `OMBRE_DASHBOARD_PASSWORD` — 自己设一个密码（后面连 claude.ai 时也用它）
+   - `OMBRE_EMBED_API_KEY` — 向量化(语义检索)的 key。**不填的话语义检索会一直关着**,
+     记忆河只能按关键词找,换个说法就找不到。国内推荐硅基流动的 `BAAI/bge-m3`(免费),
+     也可以启动后在 Dashboard「设置 → 引擎 → 向量化 Embedding」里选服务商、填 Key、点保存,
+     再点「补齐缺失向量」。填好后 bunny 那边打开 `/api/memory-bridge-test?q=随便一个词`,
+     `semantic_search` 显示"开着"就对了。
 5. 启动：
 
    ```bash
