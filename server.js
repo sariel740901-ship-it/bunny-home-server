@@ -2548,7 +2548,40 @@ async function maybeTitleSession(sessionId) {
   if (title) await supabase.from('sessions').update({ name: title }).eq('id', sessionId);
 }
 
+// ── 同一句话只回一次 ──
+// 手机网页断线很常见(Safari 切到后台、锁屏、Render 重新部署),可服务端那边往往还在把这一轮跑完。
+// 断线后页面会带着同一句话再来一次: 这一轮还在跑,就等它跑完把同一份回复给她;
+// 刚跑完 3 分钟内,直接把那份回复再给一遍 —— 不会多存一条她的话,也不会让他把同一句回两遍。
+const chatInflight = new Map(); // session_id + 她这句 -> Promise<{ code, body }>
+const CHAT_REPLAY_MS = 3 * 60e3;
 app.post('/api/chat', async (req, res) => {
+  const b = req.body || {};
+  const key = b.session_id && typeof b.message === 'string' ? b.session_id + '\u0000' + b.message : null;
+  if (key && chatInflight.has(key)) {
+    const r = await chatInflight.get(key);
+    return res.status(r.code).json(r.body);
+  }
+  let done;
+  const p = new Promise(r => { done = r; });
+  if (key) chatInflight.set(key, p);
+  let settled = false;
+  const cap = { // 代替 res 交给 handleChat: 回复一出来就交出去,后面的收尾照常跑
+    code: 200,
+    status(c) { this.code = c; return this; },
+    json(body) {
+      if (!settled) {
+        settled = true; done({ code: this.code, body });
+        // 出错的不留,下一次重试真的重来;成功的留一会儿给断线重连
+        if (key) setTimeout(() => chatInflight.delete(key), this.code === 200 ? CHAT_REPLAY_MS : 0);
+      }
+      return this;
+    }
+  };
+  handleChat(req, cap).catch(e => cap.status(500).json({ error: e.message }));
+  const r = await p;
+  res.status(r.code).json(r.body);
+});
+async function handleChat(req, res) {
   const { session_id, message, persona } = req.body;
   if (!message) return res.status(400).json({ error: 'message required' });
   // 她在工具箱里关掉的能力,这一轮就真的不带
@@ -2584,8 +2617,11 @@ app.post('/api/chat', async (req, res) => {
       }));
     }
 
-    // 2. 存入用户消息
-    if (session_id) {
+    // 2. 存入用户消息 —— 断线重试时她这句可能已经存过了(最后一条就是它、后面还没有回复),那就不再存一遍
+    const lastRaw = rawMsgs[rawMsgs.length - 1];
+    const alreadyStored = !!lastRaw && lastRaw.role === 'user'
+      && (lastRaw.content === storedMessage || (!!imgMatch && String(lastRaw.content).startsWith(message)));
+    if (session_id && !alreadyStored) {
       await supabase.from('messages').insert({
         session_id, role: 'user', content: storedMessage,
         created_at: new Date().toISOString()
@@ -2910,7 +2946,7 @@ app.post('/api/chat', async (req, res) => {
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
-});
+}
 
 // ═══ 翻译 (通话字幕用: 他说英文,字幕显示中文) ═══
 app.post('/api/translate', async (req, res) => {

@@ -54,6 +54,9 @@ body{font-family:-apple-system,'PingFang SC','HarmonyOS Sans SC','MiSans',BlinkM
 .bubble.assistant{background:var(--his-bub);color:var(--his-bub-text);border:1px solid var(--his-bub-border);border-bottom-left-radius:6px}
 .bubble.user{background:var(--my-bub);color:var(--my-bub-text);border-bottom-right-radius:6px}
 .bubble.sticker-only{background:transparent !important;border:none !important;box-shadow:none;padding:2px;font-family:inherit}
+.sendfail{display:flex;align-items:center;gap:8px;padding:0 3px;font-size:12px;color:#e0524d}
+.sendfail button{border:1px solid currentColor;background:transparent;color:inherit;border-radius:10px;padding:2px 11px;font-size:12px;font-family:inherit;cursor:pointer}
+.sendfail button:active{opacity:.6}
 .divider{align-self:center;font-size:11.5px;color:var(--muted);letter-spacing:.4px;padding:2px 0}
 .bubble img.sticker{display:block;max-width:150px;max-height:150px;border-radius:10px;margin:4px 0}
 .bubble img.photo{display:block;max-width:min(240px,62vw);border-radius:12px;margin:2px 0;box-shadow:var(--shadow)}
@@ -1062,15 +1065,21 @@ document.getElementById('inp').addEventListener('input',()=>{
     const list=await fetch('/api/sessions').then(r=>r.json());
     if(Array.isArray(list)){
       sessions=list;
+      // 先回到她上次待的那间屋子(刷新后别跑到别的对话里去)
+      let saved='';try{saved=localStorage.getItem(LASTSESS_LS)||''}catch(e){}
+      if(saved&&list.some(s=>s.id===saved)){
+        const msgs=await fetch('/api/messages/'+saved).then(r=>r.json()).catch(()=>null);
+        if(Array.isArray(msgs)){sessionId=saved;restorePending(renderHistory(msgs));return}
+      }
       // 从最近往回找第一间有消息的屋子 —— 空会话(哪次网络抽风误建的)不许挡路
       for(const s of list.slice(0,5)){
         const msgs=await fetch('/api/messages/'+s.id).then(r=>r.json()).catch(()=>null);
-        if(Array.isArray(msgs)&&msgs.length){sessionId=s.id;renderHistory(msgs);return}
+        if(Array.isArray(msgs)&&msgs.length){sessionId=s.id;rememberSession();restorePending(renderHistory(msgs));return}
       }
-      if(list.length){sessionId=list[0].id;return}
+      if(list.length){sessionId=list[0].id;rememberSession();return}
       // 列表确实是空的(不是请求失败)才新建 —— 失败时什么都不建,免得空屋子越攒越多
       const d=await fetch('/api/sessions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'我们的家'})}).then(r=>r.json());
-      if(d.id)sessionId=d.id;
+      if(d.id){sessionId=d.id;rememberSession()}
     }
   }catch(e){}
 })();
@@ -1079,7 +1088,8 @@ document.getElementById('inp').addEventListener('input',()=>{
 let sessions=[];
 const welcomeEl=document.getElementById('welcome');
 function renderHistory(msgs){
-  if(!Array.isArray(msgs)||!msgs.length)return;
+  const rows=[];
+  if(!Array.isArray(msgs)||!msgs.length)return rows;
   welcomeEl.style.display='none';
   let lastEl=null;
   for(const m of msgs){
@@ -1091,8 +1101,10 @@ function renderHistory(msgs){
     }
     else fillAssistant(parts,m.content);
     lastEl=parts.row;
+    rows.push({m,parts});
   }
   if(lastEl){const me=document.getElementById('msgs');me.scrollTop=me.scrollHeight;}
+  return rows;
 }
 function clearMsgs(){
   const msgs=document.getElementById('msgs');
@@ -1101,11 +1113,11 @@ function clearMsgs(){
   welcomeEl.style.display='';
 }
 async function loadSession(id){
-  sessionId=id;
+  sessionId=id;rememberSession();
   clearMsgs();
   try{
     const msgs=await fetch('/api/messages/'+id).then(r=>r.json());
-    renderHistory(msgs);
+    restorePending(renderHistory(msgs));
   }catch(e){}
 }
 function toggleSess(){
@@ -1148,7 +1160,7 @@ function renderSessions(){
 async function newSession(){
   try{
     const d=await fetch('/api/sessions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'新对话'})}).then(r=>r.json());
-    if(d.id){sessionId=d.id;clearMsgs();toggleSess()}
+    if(d.id){sessionId=d.id;rememberSession();clearMsgs();toggleSess()}
   }catch(e){}
 }
 
@@ -1162,21 +1174,83 @@ async function sendSticker(name){
   document.getElementById('stkpanel').classList.remove('show');
   await postMessage('[sticker:'+name+']');
 }
-async function postMessage(text){
+// ═══ 断线不丢话 ═══════════════════════════════════════
+// 发出去的那句先记在本机,收到回复才划掉。断线了: 先自己悄悄重连一次
+// (服务端会把同一句的回复原样给回来,不会重复回);还不行就在她那句下面挂「重试」,
+// 不用刷新页面。真刷新了,回来时也会把那句接上。
+const PENDING_LS='bunny_pending',LASTSESS_LS='bunny_last_session';
+function rememberSession(){try{if(sessionId)localStorage.setItem(LASTSESS_LS,sessionId)}catch(e){}}
+function getPending(){try{return JSON.parse(localStorage.getItem(PENDING_LS)||'null')}catch(e){return null}}
+function savePending(sid,text){try{localStorage.setItem(PENDING_LS,JSON.stringify({sid,text,at:Date.now()}))}catch(e){}}
+function clearPending(){try{localStorage.removeItem(PENDING_LS)}catch(e){}}
+function waitVisible(){
+  if(!document.hidden)return Promise.resolve();
+  return new Promise(r=>{const f=()=>{if(!document.hidden){document.removeEventListener('visibilitychange',f);r()}};document.addEventListener('visibilitychange',f)});
+}
+// 她那句下面挂一行「没连上 · 重试」
+function markFailed(u,text,why){
+  if(!u||!u.wrap)return;
+  const old=u.wrap.querySelector('.sendfail');if(old)old.remove();
+  const f=document.createElement('div');f.className='sendfail';
+  const t=document.createElement('span');t.textContent=why||'连接断了,他没收到';
+  const b=document.createElement('button');b.textContent='重试';
+  b.onclick=()=>{if(loading)return;f.remove();postMessage(text,u);};
+  f.appendChild(t);f.appendChild(b);u.wrap.appendChild(f);
+  const me=document.getElementById('msgs');me.scrollTop=me.scrollHeight;
+}
+// 换屋子/刷新后: 那句还没等到回复的话,接上
+function restorePending(rows){
+  const p=getPending();
+  if(!p||!p.text||p.sid!==sessionId)return;
+  rows=rows||[];
+  let idx=-1;
+  for(let i=rows.length-1;i>=0;i--){
+    const c=String(rows[i].m.content||'');
+    if(rows[i].m.role==='user'&&(c===p.text||c.startsWith(p.text))){idx=i;break}
+  }
+  if(idx>=0&&rows.slice(idx+1).some(r=>r.m.role!=='user')){clearPending();return} // 他其实回了
+  if(Date.now()-p.at>7*864e5){clearPending();return}
+  let u=idx>=0?rows[idx].parts:null;
+  if(!u){ // 这句根本没进家门: 先摆回来
+    welcomeEl.style.display='none';
+    u=addRow('user');u.bub.classList.toggle('sticker-only',mediaOnly(p.text));renderContent(u.bub,p.text);
+  }
+  // 刚断不久: 多半他还在那边回,直接接上;隔久了让她自己点
+  if(Date.now()-p.at<3*60e3)postMessage(p.text,u);
+  else markFailed(u,p.text,idx>=0?'这句还没等到他回':'这句没发出去');
+}
+async function postMessage(text,again){
   if(loading)return;loading=!0;
   document.getElementById('welcome').style.display='none';
-  const u=addRow('user');
-  u.bub.classList.toggle('sticker-only',mediaOnly(text));
-  renderContent(u.bub,text);
+  let u=again;
+  if(!u){
+    u=addRow('user');
+    u.bub.classList.toggle('sticker-only',mediaOnly(text));
+    renderContent(u.bub,text);
+  }
   const parts=addRow('assistant');
   parts.bub.innerHTML='<span class="typing"><i></i><i></i><i></i></span>';
-  try{
-    // 通话中额外关掉思考 —— 电话里等不起
-    const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session_id:sessionId,message:text,persona,tools_off:toolsOffList(callOpen?['think']:null)})});
-    const d=await r.json();
+  const sid=sessionId;rememberSession();savePending(sid,text);
+  let d=null,why='';
+  for(let attempt=0;attempt<2&&!d;attempt++){
+    if(attempt){await waitVisible();await new Promise(r=>setTimeout(r,1500));}
+    try{
+      // 通话中额外关掉思考 —— 电话里等不起
+      const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session_id:sid,message:text,persona,tools_off:toolsOffList(callOpen?['think']:null)})});
+      let j=null;try{j=await r.json()}catch(e){}
+      if(r.ok&&j&&typeof j.reply==='string'){d=j;break}
+      why=j&&j.error?'他那边出了点错':'连接断了,他没收到';
+      if(r.status>=400&&r.status<500)break; // 请求本身有问题,再发也一样
+    }catch(e){why='连接断了,他没收到';}
+  }
+  if(d){
     fillAssistant(parts,d.reply||'(空)',!0);
+    if(getPending()&&getPending().text===text)clearPending();
     if(callOpen)speakAsync(d.reply);
-  }catch(e){parts.bub.textContent='连接中断——稍等再试';}
+  }else{
+    parts.row.remove();
+    markFailed(u,text,why);
+  }
   loading=!1;
 }
 
