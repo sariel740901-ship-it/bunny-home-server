@@ -112,6 +112,7 @@ def _clean(text) -> str:
     """图片的 base64 不进档案输出;识图描述保留成一句话。"""
     import re
     text = str(text or "")
+    text = re.sub(r"\[tsec\]\d*\[/tsec\]", "", text)  # 想了几秒: 只给界面看
     text = re.sub(r"\[img\][\s\S]*?\[/img\]", "[图片]", text)
     text = re.sub(r"\[seen\]([\s\S]*?)\[/seen\]", lambda m: "(图里是: " + m.group(1).strip()[:120] + ")", text)
     # 工具调用明细是给界面看的 JSON,档案里只留一行名字,别把整段检索结果灌进来

@@ -2327,11 +2327,86 @@ async function deepseekChat(body) {
   try { data = await resp.json(); } catch (e) { data = { error: 'not json (HTTP ' + resp.status + ')' }; }
   return { ok: resp.ok, status: resp.status, data };
 }
+// 逐字版: 让接口一边想一边说,思考和正文一段段交给 onDelta(网页上逐字出来);
+// 返回的形状和 deepseekChat 一样。signal 被叫停(她点了「停止」)时,把已经说出来的那部分当成这一回的结果交回去。
+// 接口要是不按流式回(直接给一整个 JSON),也照常接住。
+async function deepseekChatStream(body, onDelta, signal) {
+  const emit = (type, s) => { if (s && onDelta) { try { onDelta(type, s); } catch (e) {} } };
+  const msg = { role: 'assistant', content: '', reasoning_content: '' };
+  const tcs = [];
+  const result = aborted => {
+    const m = { ...msg };
+    const calls = tcs.filter(Boolean).map(t => ({ id: t.id, type: 'function', function: { name: t.name, arguments: t.args } }));
+    if (calls.length && !aborted) m.tool_calls = calls;
+    return { ok: true, status: 200, aborted: !!aborted, data: { choices: [{ message: m }] } };
+  };
+  let resp;
+  try {
+    resp = await fetch(API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + API_KEY },
+      body: JSON.stringify({ ...body, stream: true }),
+      signal
+    });
+  } catch (e) {
+    if (signal && signal.aborted) return result(true);
+    throw e;
+  }
+  const ctype = String(resp.headers.get('content-type') || '');
+  if (!resp.ok || !ctype.includes('event-stream')) {
+    let data;
+    try { data = await resp.json(); } catch (e) {
+      if (signal && signal.aborted) return result(true);
+      data = { error: 'not json (HTTP ' + resp.status + ')' };
+    }
+    if (resp.ok) {
+      const m = (data.choices && data.choices[0] && data.choices[0].message) || {};
+      emit('think', m.reasoning_content); emit('text', m.content);
+    }
+    return { ok: resp.ok, status: resp.status, data };
+  }
+  let buf = '';
+  const onLine = line => {
+    line = line.trim();
+    if (!line.startsWith('data:')) return;
+    const payload = line.slice(5).trim();
+    if (!payload || payload === '[DONE]') return;
+    let j; try { j = JSON.parse(payload); } catch (e) { return; }
+    const d = (j.choices && j.choices[0] && j.choices[0].delta) || {};
+    if (d.reasoning_content) { msg.reasoning_content += d.reasoning_content; emit('think', d.reasoning_content); }
+    if (d.content) { msg.content += d.content; emit('text', d.content); }
+    if (Array.isArray(d.tool_calls)) {
+      for (const t of d.tool_calls) {
+        const i = typeof t.index === 'number' ? t.index : tcs.length;
+        const cur = tcs[i] || (tcs[i] = { id: '', name: '', args: '' });
+        if (t.id) cur.id = t.id;
+        if (t.function && t.function.name) cur.name += t.function.name;
+        if (t.function && t.function.arguments) cur.args += t.function.arguments;
+      }
+    }
+  };
+  try {
+    for await (const chunk of resp.body) {
+      buf += chunk.toString('utf8');
+      let nl;
+      while ((nl = buf.indexOf('\n')) >= 0) { onLine(buf.slice(0, nl)); buf = buf.slice(nl + 1); }
+    }
+    if (buf) onLine(buf);
+  } catch (e) {
+    if (signal && signal.aborted) return result(true);
+    // 读到一半断了: 已经说出来的部分照样交回去,别让一整轮白跑
+    console.error('chat stream broke:', e.message);
+    if (msg.content || msg.reasoning_content) return result(false);
+    throw e;
+  }
+  return result(false);
+}
 // 存进消息里的标记: [tsum]小结[/tsum][think]原思考[/think] 开头,接着是本轮工具调用:
 // 新消息是 [tcalls]JSON明细[/tcalls],旧消息是 [tools]名字 · 名字[/tools]。
 // 拼上下文/反思/朗读时都要剥掉。
 function stripThink(text) {
   return String(text == null ? '' : text)
+    .replace(/\[tsec\]\d*\[\/tsec\]/g, '')
     .replace(/\[tsum\][\s\S]*?\[\/tsum\]/g, '')
     .replace(/\[think\][\s\S]*?\[\/think\]/g, '')
     .replace(/\[tcalls\][\s\S]*?\[\/tcalls\]\n?/g, '')
@@ -2550,38 +2625,99 @@ async function maybeTitleSession(sessionId) {
 
 // ── 同一句话只回一次 ──
 // 手机网页断线很常见(Safari 切到后台、锁屏、Render 重新部署),可服务端那边往往还在把这一轮跑完。
-// 断线后页面会带着同一句话再来一次: 这一轮还在跑,就等它跑完把同一份回复给她;
+// 断线后页面会带着同一句话再来一次: 这一轮还在跑,就接上它(逐字的话,已经说出来的那些先补给她,后面的接着来);
 // 刚跑完 3 分钟内,直接把那份回复再给一遍 —— 不会多存一条她的话,也不会让他把同一句回两遍。
-const chatInflight = new Map(); // session_id + 她这句 -> Promise<{ code, body }>
+// 「重新生成」带着一个随机号,和原来那一轮分开算。
+const chatInflight = new Map(); // key -> run { p, done, result, events, subs, ctrl }
 const CHAT_REPLAY_MS = 3 * 60e3;
+function chatKey(b) {
+  if (!b || !b.session_id || typeof b.message !== 'string') return null;
+  return b.session_id + '\u0000' + b.message + (b.regenerate ? '\u0000r:' + String(b.regenerate).slice(0, 40) : '');
+}
+// 回滚/重新生成之后,这间屋子里已经跑完的那些不能再原样给回来了
+function forgetDoneRuns(sessionId) {
+  for (const [k, run] of chatInflight) if (k.startsWith(sessionId + '\u0000') && run.done) chatInflight.delete(k);
+}
 app.post('/api/chat', async (req, res) => {
   const b = req.body || {};
-  const key = b.session_id && typeof b.message === 'string' ? b.session_id + '\u0000' + b.message : null;
-  if (key && chatInflight.has(key)) {
-    const r = await chatInflight.get(key);
+  if (b.regenerate && b.session_id) forgetDoneRuns(b.session_id);
+  const key = chatKey(b);
+  let run = key && chatInflight.get(key);
+  if (!run) {
+    let resolve;
+    run = { done: false, result: null, events: [], subs: new Set(), ctrl: new AbortController() };
+    run.p = new Promise(r => { resolve = r; });
+    if (key) chatInflight.set(key, run);
+    const emit = ev => {
+      if (run.done) return;
+      // 留一份给断线重连的: 连着的同类小段并成一段
+      const last = run.events[run.events.length - 1];
+      if (last && ev.s && last.type === ev.type && (ev.type === 'think' || ev.type === 'text')) last.s += ev.s;
+      else run.events.push({ ...ev });
+      for (const f of run.subs) f(ev);
+    };
+    const cap = { // 代替 res 交给 handleChat: 回复一出来就交出去,后面的收尾照常跑
+      code: 200,
+      status(c) { this.code = c; return this; },
+      json(body) {
+        if (!run.done) {
+          run.done = true; run.result = { code: this.code, body }; run.events = [];
+          resolve(run.result);
+          for (const f of run.subs) f({ type: 'done', code: this.code, body });
+          run.subs.clear();
+          // 出错的不留,下一次重试真的重来;成功的留一会儿给断线重连
+          if (key) setTimeout(() => { if (chatInflight.get(key) === run) chatInflight.delete(key); }, this.code === 200 ? CHAT_REPLAY_MS : 0);
+        }
+        return this;
+      }
+    };
+    handleChat(req, cap, { emit, signal: run.ctrl.signal }).catch(e => cap.status(500).json({ error: e.message }));
+  }
+  if (!b.stream) {
+    const r = await run.p;
     return res.status(r.code).json(r.body);
   }
-  let done;
-  const p = new Promise(r => { done = r; });
-  if (key) chatInflight.set(key, p);
-  let settled = false;
-  const cap = { // 代替 res 交给 handleChat: 回复一出来就交出去,后面的收尾照常跑
-    code: 200,
-    status(c) { this.code = c; return this; },
-    json(body) {
-      if (!settled) {
-        settled = true; done({ code: this.code, body });
-        // 出错的不留,下一次重试真的重来;成功的留一会儿给断线重连
-        if (key) setTimeout(() => chatInflight.delete(key), this.code === 200 ? CHAT_REPLAY_MS : 0);
-      }
-      return this;
-    }
-  };
-  handleChat(req, cap).catch(e => cap.status(500).json({ error: e.message }));
-  const r = await p;
-  res.status(r.code).json(r.body);
+  // 逐字: 一行一个 JSON (think / text / phase / done)
+  res.writeHead(200, {
+    'Content-Type': 'application/x-ndjson; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    'X-Accel-Buffering': 'no'
+  });
+  if (res.flushHeaders) res.flushHeaders();
+  const write = ev => { try { res.write(JSON.stringify(ev) + '\n'); } catch (e) {} };
+  if (run.done) { write({ type: 'done', ...run.result }); return res.end(); }
+  for (const ev of run.events) write(ev);
+  const sub = ev => { write(ev); if (ev.type === 'done') { clearInterval(ping); res.end(); } };
+  const ping = setInterval(() => write({ type: 'ping' }), 15e3); // 别让中间的代理以为断了
+  run.subs.add(sub);
+  res.on('close', () => { run.subs.delete(sub); clearInterval(ping); }); // 她那边断了: 这一轮照样跑完、存好
 });
-async function handleChat(req, res) {
+// 停止生成: 已经说出来的那部分留下、存好
+app.post('/api/chat/stop', (req, res) => {
+  const run = chatInflight.get(chatKey(req.body || {}));
+  if (run && !run.done) { run.ctrl.abort(); return res.json({ ok: true }); }
+  res.json({ ok: false });
+});
+// 改一改再发: 从她那句(含)往后的都收起来(visible=false,不真删),再由网页把改好的那句发出去
+app.post('/api/sessions/:id/rewind', async (req, res) => {
+  const sid = req.params.id;
+  const fromId = Number(req.body && req.body.from_id);
+  if (!sid || !Number.isFinite(fromId)) return res.status(400).json({ error: 'from_id required' });
+  try {
+    const { data: row, error: e1 } = await supabase.from('messages').select('id,session_id,role')
+      .eq('id', fromId).single();
+    if (e1 || !row || row.session_id !== sid) return res.status(404).json({ error: 'message not found' });
+    const { error } = await supabase.from('messages').update({ visible: false })
+      .eq('session_id', sid).gte('id', fromId);
+    if (error) return res.status(500).json({ error: error.message });
+    forgetDoneRuns(sid);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+async function handleChat(req, res, ctx) {
+  ctx = ctx || {};
+  const emit = ctx.emit || (() => {});
+  const signal = ctx.signal;
   const { session_id, message, persona } = req.body;
   if (!message) return res.status(400).json({ error: 'message required' });
   // 她在工具箱里关掉的能力,这一轮就真的不带
@@ -2597,6 +2733,16 @@ async function handleChat(req, res) {
       if (desc) { storedMessage = message + '[seen]' + desc + '[/seen]'; sawImage = true; }
     }
     const modelMessage = imgToText(storedMessage); // 给模型的版本: 图换成文字描述
+
+    // 0.5 重新生成: 她最后那句之后他的回复先收起来(visible=false,不真删),再照她那句重新回一次
+    if (req.body.regenerate && session_id) {
+      const { data: tail } = await supabase.from('messages').select('id,role')
+        .eq('session_id', session_id).eq('visible', true)
+        .order('created_at', { ascending: false }).limit(30);
+      const ids = [];
+      for (const m of tail || []) { if (m.role === 'user') break; ids.push(m.id); }
+      if (ids.length) await supabase.from('messages').update({ visible: false }).in('id', ids);
+    }
 
     // 1. 加载上下文 —— 必须在落库当前这句之前取,
     //    否则历史里已经包含这句,后面再拼一次就成了重复的两条
@@ -2621,11 +2767,13 @@ async function handleChat(req, res) {
     const lastRaw = rawMsgs[rawMsgs.length - 1];
     const alreadyStored = !!lastRaw && lastRaw.role === 'user'
       && (lastRaw.content === storedMessage || (!!imgMatch && String(lastRaw.content).startsWith(message)));
+    let userId = alreadyStored ? lastRaw.id : null;
     if (session_id && !alreadyStored) {
-      await supabase.from('messages').insert({
+      const { data: uRow } = await supabase.from('messages').insert({
         session_id, role: 'user', content: storedMessage,
         created_at: new Date().toISOString()
-      });
+      }).select('id').single();
+      userId = uRow ? uRow.id : null;
     }
 
     // 2.4 指尖: 结算她打这条消息的节奏(多数时候是空串,不占 token)
@@ -2643,6 +2791,7 @@ async function handleChat(req, res) {
     }
 
     // 3. 加载记忆 (Supabase 摘要 + 相关检索 + 自然浮现 + 此刻心绪,四路并行)
+    emit({ type: 'phase', s: 'recall' });
     xinchaoTouch(); // 她出现了,他的心知道(只报"她在";这句是哪种互动,等他回完再一起告诉心潮)
     // 每路一个 trace: 失败原因/是否用了缓存,回头写进本轮的工具调用明细
     const tr = { recall: {}, surface: {}, mood: {}, dreams: {} };
@@ -2784,16 +2933,24 @@ async function handleChat(req, res) {
     };
     const lookups = [];        // 他这轮主动翻记忆的记录,写进工具调用明细
     const reasoningParts = []; // 翻记忆之前那几回的思考,最后拼在一起
-    let data = null, lastErr = null;
+    let data = null, lastErr = null, aborted = false;
+    // 逐字: 思考和正文一段段推给网页;顺便记下他从开始想到开口说话用了几秒
+    const modelStart = Date.now();
+    let firstTextAt = 0;
+    const onDelta = (type, s) => {
+      if (type === 'text' && !firstTextAt) firstTextAt = Date.now();
+      emit({ type, s });
+    };
+    emit({ type: 'phase', s: 'model' });
     for (let round = 0; round <= MEMORY_LOOKUP_ROUNDS; round++) {
       const offerTools = lookupOn && round < MEMORY_LOOKUP_ROUNDS;
       const body = { ...baseBody, messages: convo };
       // 翻过记忆之后的最后一回仍带着工具定义(历史里有工具消息),但不让再翻
       if (lookupOn) { body.tools = [MEMORY_LOOKUP_TOOL]; if (!offerTools) body.tool_choice = 'none'; }
-      let r = await deepseekChat(body);
+      let r = await deepseekChatStream(body, onDelta, signal);
       if (!r.ok && r.status >= 400 && r.status < 500 && (split || lookupOn)) {
         // 新写法被拒: 从头用老写法(不带工具)再来一次;老写法成了,才说明是新写法的问题
-        const r2 = await deepseekChat({ ...baseBody, messages: buildConvo(false) });
+        const r2 = await deepseekChatStream({ ...baseBody, messages: buildConvo(false) }, onDelta, signal);
         if (r2.ok) {
           console.error('chat: new layout/tools refused (HTTP ' + r.status + '), using old layout for 6h:',
             JSON.stringify(r.data).slice(0, 200));
@@ -2806,10 +2963,12 @@ async function handleChat(req, res) {
         }
       }
       if (!r.ok) { lastErr = r.data; break; }
+      if (r.aborted) { data = r.data; aborted = true; break; } // 她点了停止: 说到哪算哪
       const msg = (r.data.choices && r.data.choices[0] && r.data.choices[0].message) || {};
       const tcs = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
       if (!tcs.length || !offerTools) { data = r.data; break; }
       // 他要翻记忆: 把这一回的思考和调用原样接上,翻到的结果作为工具消息给他,再让他接着想
+      emit({ type: 'phase', s: 'lookup' });
       if (msg.reasoning_content) reasoningParts.push(String(msg.reasoning_content).trim());
       convo = [...convo, {
         role: 'assistant', content: msg.content || '',
@@ -2817,6 +2976,7 @@ async function handleChat(req, res) {
         tool_calls: tcs
       }];
       for (let i = 0; i < tcs.length; i++) {
+        if (signal && signal.aborted) break;
         const tc = tcs[i];
         let out;
         if (i >= 3) out = '(一次最多翻 3 处)';
@@ -2843,8 +3003,10 @@ async function handleChat(req, res) {
     // 6. 提取回复 (OpenAI 格式)。思考原文进 [think],中文小结进 [tsum] ——
     //    界面上小结露在外面,点开弹窗才是完整思考链。
     const reasoning = String(data.choices?.[0]?.message?.reasoning_content || '').trim();
+    const thinkSec = reasoning ? Math.max(1, Math.round(((firstTextAt || Date.now()) - modelStart) / 1000)) : 0;
     let thinkSum = '';
-    if (reasoning) {
+    if (reasoning && !aborted) {
+      emit({ type: 'phase', s: 'finish' });
       try {
         const sresp = await fetch(API_URL, {
           method: 'POST',
@@ -2866,7 +3028,7 @@ async function handleChat(req, res) {
     }
     // 他自己写的记忆: 回复里的 [hold]记忆正文 >> 为什么值得记[/hold] 暗号 ——
     // 捞出来一字不动入库(meaning 走 hold 的专属字段),正文里剥掉
-    let rawContent = data.choices?.[0]?.message?.content || '(空)';
+    let rawContent = data.choices?.[0]?.message?.content || (aborted ? '' : '(空)');
     const modelHoldItems = [];
     rawContent = rawContent.replace(/\[hold\]([\s\S]*?)\[\/hold\]/g, (m, x) => {
       const [body, meaning] = x.split('>>').map(s => s.trim());
@@ -2875,7 +3037,9 @@ async function handleChat(req, res) {
     }).replace(/\n{3,}/g, '\n\n').trim();
     // 兜底: 她这句明显是在要求保存、他却没带 [hold](嘴上答应实际没存的"假装存") ——
     // 用一次小检查补上;检查器判定她其实不是在要求保存时输出 NONE,什么也不存。
-    if (!modelHoldItems.length && !toolsOff.has('hold')
+    // 停下了的话还没说一个字: 这一轮就当没回,什么也不存
+    if (aborted && !rawContent.trim()) return res.json({ reply: '', session_id, stopped: true, user_id: userId });
+    if (!modelHoldItems.length && !toolsOff.has('hold') && !aborted
       && /(记忆库|记下来|存下来|存进|存一下|帮我记|记一下|hold)/i.test(message)) {
       try {
         const recentText = recent.slice(-8).map(m => (m.role === 'user' ? '她' : '小克') + ': ' + m.content)
@@ -2919,23 +3083,25 @@ async function handleChat(req, res) {
     });
 
     const reply = (reasoning
-      ? (thinkSum ? '[tsum]' + thinkSum + '[/tsum]' : '') + '[think]' + reasoning.slice(0, 3000) + '[/think]'
+      ? '[tsec]' + thinkSec + '[/tsec]' + (thinkSum ? '[tsum]' + thinkSum + '[/tsum]' : '') + '[think]' + reasoning.slice(0, 3000) + '[/think]'
       : '')
       + (calls.length ? packToolCalls(calls) : '')
       + (reasoning || calls.length ? '\n' : '')
       + rawContent;
 
     // 7. 存入 AI 回复,并把会话顶到列表最前;顺手看看要不要给这间屋子起名
+    let replyId = null;
     if (session_id) {
-      await supabase.from('messages').insert({
+      const { data: aRow } = await supabase.from('messages').insert({
         session_id, role: 'assistant', content: reply,
         created_at: new Date().toISOString()
-      });
+      }).select('id').single();
+      replyId = aRow ? aRow.id : null;
       await touchSession(session_id);
       maybeTitleSession(session_id).catch(e => console.error('session title skipped:', e.message));
     }
 
-    res.json({ reply, session_id });
+    res.json({ reply, session_id, user_id: userId, reply_id: replyId, ...(aborted ? { stopped: true } : {}) });
 
     // 8. 回完之后(不耽误她看到回复): 把这一来一回告诉心潮,心情过线了就记下起因
     if (!toolsOff.has('mood')) {
@@ -3470,6 +3636,7 @@ const WAKE_TOOLS = [
 // 他写出来的话里不该有的暗号/旁白标记(以前漏过 [tmoment]、[梦境余韵] 这类),表情包 [sticker:…] 保留
 function cleanWakeText(t) {
   return String(t == null ? '' : t)
+    .replace(/\[tsec\]\d*\[\/tsec\]/g, '')
     .replace(/\[tsum\][\s\S]*?\[\/tsum\]/g, '')
     .replace(/\[think\][\s\S]*?\[\/think\]/g, '')
     .replace(/\[\/?(t?moment|silent|os|tsum|think)\]/gi, '')
@@ -3506,7 +3673,7 @@ async function recentWakeOutputs() {
       .order('created_at', { ascending: false }).limit(30);
     for (const m of (msgs || [])) {
       const c = String(m.content || '');
-      if (/\[tsum\]|\[think\]|\[tcalls\]|\[tools\]/.test(c)) continue;
+      if (/\[tsec\]|\[tsum\]|\[think\]|\[tcalls\]|\[tools\]/.test(c)) continue;
       out.push('留言 ' + String(m.created_at).slice(5, 16).replace('T', ' ') + '｜' + c.replace(/\s+/g, ' ').slice(0, 120));
       if (out.length >= 4) break;
     }

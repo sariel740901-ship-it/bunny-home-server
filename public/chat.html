@@ -112,6 +112,10 @@ body.hide-os .os{display:none}
 .abtn2:active{transform:scale(.92)}
 .abtn2 svg{width:16px;height:16px}
 .abtn2.done{color:#5c8a5c}
+.row.assistant:not(.lastA) .regen,body.busy .regen{display:none}
+.typing-l{font-family:var(--ui);font-size:13px;color:var(--muted);margin-left:8px}
+.think.live .tk-l{animation:thinkGlow 1.6s ease-in-out infinite}
+@keyframes thinkGlow{0%,100%{opacity:.55}50%{opacity:1}}
 /* 改一改: 原地变成编辑框 */
 .edit-box{width:min(560px,100%);border-radius:18px;padding:10px 12px;background:var(--card);border:1px solid var(--border)}
 .edit-box textarea{width:100%;border:none;outline:none;resize:none;background:transparent;color:var(--text);font:inherit;font-size:16px;line-height:1.6;min-height:48px;max-height:240px}
@@ -869,8 +873,8 @@ function addRow(role,ts){
   const bub=document.createElement('div');bub.className='bubble '+role;
   wrap.appendChild(bub);row.appendChild(av);row.appendChild(wrap);
   const msgsEl=document.getElementById('msgs');
-  if(role==='user')msgsEl.querySelectorAll('.row.user.last').forEach(r=>r.classList.remove('last')),row.classList.add('last');
   msgsEl.appendChild(row);
+  markLast();
   // 只滚消息容器 —— scrollIntoView 在 iOS Safari 会连整个文档一起滚,把顶栏顶出屏幕
   msgsEl.scrollTop=msgsEl.scrollHeight;
   return {row,bub,wrap};
@@ -1026,12 +1030,14 @@ function copyBtn(getText){
     if(await copyText(getText())){b.innerHTML=IC_OK;b.classList.add('done');setTimeout(()=>{b.innerHTML=IC_COPY;b.classList.remove('done')},1500)}
   });
 }
-// 你那句下面: 复制 (电脑上鼠标移过去才出现,手机上只有最后一句有)
+// 你那句下面: 复制 / 改一改 (电脑上鼠标移过去才出现,手机上只有最后一句有)
 function userActs(parts,text){
+  parts.text=text;
   parts.wrap.querySelectorAll(':scope>.acts').forEach(e=>e.remove());
   if(mediaOnly(text))return;
   const acts=document.createElement('div');acts.className='acts';
   acts.appendChild(copyBtn(()=>plainText(text)));
+  if(parts.id&&!/\[img\]/.test(text))acts.appendChild(actBtn(IC_EDIT,'改一改',()=>startEdit(parts)));
   parts.wrap.appendChild(acts);
 }
 const IC_THINK='<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>';
@@ -1076,7 +1082,7 @@ function fillAssistant(parts,content,live){
   if(!speech)return;
   const acts=document.createElement('div');acts.className='acts';
   acts.appendChild(copyBtn(()=>plainText(text)));
-  if(typeof regenBtn==='function'){const rb=regenBtn(parts);if(rb)acts.appendChild(rb);}
+  if(parts.prevUser)acts.appendChild(regenBtn(parts));
   parts.wrap.appendChild(acts);
   if(needsTrans(speech)){
     const btn=document.createElement('button');btn.className='abtn2';btn.textContent='译';
@@ -1198,16 +1204,18 @@ function renderHistory(msgs){
   const rows=[];
   if(!Array.isArray(msgs)||!msgs.length)return rows;
   welcomeEl.style.display='none';
-  let lastEl=null;
+  let lastEl=null,lastU=null;
   for(const m of msgs){
     const ts=m.created_at?new Date(m.created_at).getTime():Date.now();
     const parts=addRow(m.role==='user'?'user':'assistant',ts);
+    parts.id=m.id;
     if(m.role==='user'){
+      lastU=parts;
       parts.bub.classList.toggle('sticker-only',mediaOnly(m.content));
       renderContent(parts.bub,m.content);
       userActs(parts,m.content);
     }
-    else fillAssistant(parts,m.content);
+    else{parts.prevUser=lastU;fillAssistant(parts,m.content);}
     lastEl=parts.row;
     rows.push({m,parts});
   }
@@ -1312,20 +1320,20 @@ async function sendSticker(name){
 const PENDING_LS='bunny_pending',LASTSESS_LS='bunny_last_session';
 function rememberSession(){try{if(sessionId)localStorage.setItem(LASTSESS_LS,sessionId)}catch(e){}}
 function getPending(){try{return JSON.parse(localStorage.getItem(PENDING_LS)||'null')}catch(e){return null}}
-function savePending(sid,text){try{localStorage.setItem(PENDING_LS,JSON.stringify({sid,text,at:Date.now()}))}catch(e){}}
+function savePending(sid,text,regen){try{localStorage.setItem(PENDING_LS,JSON.stringify({sid,text,at:Date.now(),regen:regen||''}))}catch(e){}}
 function clearPending(){try{localStorage.removeItem(PENDING_LS)}catch(e){}}
 function waitVisible(){
   if(!document.hidden)return Promise.resolve();
   return new Promise(r=>{const f=()=>{if(!document.hidden){document.removeEventListener('visibilitychange',f);r()}};document.addEventListener('visibilitychange',f)});
 }
 // 她那句下面挂一行「没连上 · 重试」
-function markFailed(u,text,why){
+function markFailed(u,text,why,opt){
   if(!u||!u.wrap)return;
   const old=u.wrap.querySelector('.sendfail');if(old)old.remove();
   const f=document.createElement('div');f.className='sendfail';
   const t=document.createElement('span');t.textContent=why||'连接断了,他没收到';
   const b=document.createElement('button');b.textContent='重试';
-  b.onclick=()=>{if(loading)return;f.remove();postMessage(text,u);};
+  b.onclick=()=>{if(loading)return;f.remove();postMessage(text,u,opt);};
   f.appendChild(t);f.appendChild(b);u.wrap.appendChild(f);
   const me=document.getElementById('msgs');me.scrollTop=me.scrollHeight;
 }
@@ -1347,11 +1355,157 @@ function restorePending(rows){
     u=addRow('user');u.bub.classList.toggle('sticker-only',mediaOnly(p.text));renderContent(u.bub,p.text);
   }
   // 刚断不久: 多半他还在那边回,直接接上;隔久了让她自己点
-  if(Date.now()-p.at<3*60e3)postMessage(p.text,u);
-  else markFailed(u,p.text,idx>=0?'这句还没等到他回':'这句没发出去');
+  const opt=p.regen?{regen:p.regen}:{};
+  if(Date.now()-p.at<3*60e3)postMessage(p.text,u,opt);
+  else markFailed(u,p.text,idx>=0?'这句还没等到他回':'这句没发出去',opt);
 }
-async function postMessage(text,again){
-  if(loading)return;loading=!0;
+// ═══ 逐字出来 / 停止 / 重新生成 / 改一改 ═══════════════════
+let curTurn=null; // 正在等他回的这一轮 {sid,text,regen,stopped}
+function setBusy(on){
+  loading=on;document.body.classList.toggle('busy',on);
+  document.getElementById('sendbtn').classList.toggle('stop',on);
+  updateSendBtn();
+}
+// 最后一句你的话、最后一条他的回复做个记号 (重新生成只挂在最后一条上;手机上只有最后一句露出你的小按钮)
+function markLast(){
+  const me=document.getElementById('msgs');
+  me.querySelectorAll('.row.last,.row.lastA').forEach(r=>r.classList.remove('last','lastA'));
+  const us=me.querySelectorAll('.row.user'),as=me.querySelectorAll('.row.assistant');
+  if(us.length)us[us.length-1].classList.add('last');
+  if(as.length)as[as.length-1].classList.add('lastA');
+}
+// 从这一行起往后的都拿掉 (连同时间分隔条)
+function removeFrom(row){
+  while(row){const nx=row.nextElementSibling;if(row.id!=='welcome')row.remove();row=nx}
+  const me=document.getElementById('msgs'),rows=me.querySelectorAll('.row');
+  lastTs=0;if(!rows.length)welcomeEl.style.display='';
+  markLast();
+}
+const IC_REGEN='<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/></svg>';
+const IC_EDIT='<svg viewBox="0 0 24 24"><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4z"/></svg>';
+function regenBtn(parts){
+  const b=actBtn(IC_REGEN,'重新生成',()=>regenerate(parts));b.classList.add('regen');return b;
+}
+function regenerate(parts){
+  if(loading)return;
+  const u=parts.prevUser;if(!u||!u.text)return;
+  removeFrom(parts.row);
+  const nonce=Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+  postMessage(String(u.text).replace(/\[seen\][\s\S]*?\[\/seen\]/g,''),u,{regen:nonce});
+}
+// 改一改: 你那句原地变成编辑框;发出去时,这句和后面的对话收起来,从改好的这句重新聊
+function startEdit(parts){
+  if(loading||!parts.id)return;
+  const text=String(parts.text||'').replace(/\[seen\][\s\S]*?\[\/seen\]/g,'');
+  const wrap=parts.wrap;
+  if(wrap.querySelector('.edit-box'))return;
+  const box=document.createElement('div');box.className='edit-box';
+  const ta=document.createElement('textarea');ta.value=text;
+  const bar=document.createElement('div');bar.className='eb-bar';
+  const no=document.createElement('button');no.textContent='取消';
+  const go=document.createElement('button');go.className='go';go.textContent='发送';
+  bar.appendChild(no);bar.appendChild(go);box.appendChild(ta);box.appendChild(bar);
+  const hide=v=>{for(const el of wrap.children)if(el!==box)el.style.display=v?'none':'';};
+  hide(!0);wrap.appendChild(box);
+  const fit=()=>{ta.style.height='auto';ta.style.height=Math.min(ta.scrollHeight,240)+'px'};
+  ta.addEventListener('input',fit);fit();ta.focus();
+  no.onclick=()=>{box.remove();hide(!1)};
+  go.onclick=async()=>{
+    const t=ta.value.trim();if(!t||loading)return;
+    go.disabled=!0;
+    try{
+      const r=await fetch('/api/sessions/'+sessionId+'/rewind',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({from_id:parts.id})});
+      if(!r.ok)throw 0;
+    }catch(e){go.disabled=!1;alert('没改成,稍后再试');return}
+    removeFrom(parts.row);
+    postMessage(t);
+  };
+}
+// 他还没说完时露出来的那部分: 暗号 [hold]…、心声 [os:…] 还没写完的先藏起来
+function liveText(t){
+  t=String(t||'').replace(/\[hold\][\s\S]*?\[\/hold\]/g,'');
+  let i=t.indexOf('[hold]');if(i>=0)t=t.slice(0,i);
+  t=t.replace(/\[os:[\s\S]*?\]/g,'');
+  i=t.indexOf('[os:');if(i>=0)t=t.slice(0,i);
+  const lb=t.lastIndexOf('[');
+  if(lb>=0&&t.indexOf(']',lb)<0&&t.length-lb<60)t=t.slice(0,lb); // 半截的 [sticker:…
+  return t.replace(/\n{3,}/g,'\n\n').trim();
+}
+const PHASE_TXT={recall:'想起你们的事…',lookup:'翻记忆…'};
+const TYPING='<span class="typing"><i></i><i></i><i></i></span>';
+function liveView(parts){
+  const bub=parts.bub;
+  let think='',text='',raf=0,tk=null,tkL=null,tkB=null,tx=null,st=null,t0=0,sec=0;
+  function render(){
+    raf=0;
+    const stick=nearBottom(140);
+    if(think&&!tk){
+      bub.innerHTML='';st=null;
+      tk=document.createElement('details');tk.className='think live';
+      const hd=document.createElement('summary');hd.innerHTML=IC_THINK;
+      tkL=document.createElement('span');tkL.className='tk-l';tkL.textContent='正在想…';
+      const ar=document.createElement('span');ar.className='tk-ar';ar.textContent='›';
+      hd.appendChild(tkL);hd.appendChild(ar);
+      tkB=document.createElement('div');tkB.className='think-bd';
+      tk.appendChild(hd);tk.appendChild(tkB);bub.appendChild(tk);
+    }
+    if(tk){tkB.textContent=think;if(sec)tkL.textContent='思考了 '+sec+' 秒';}
+    const shown=liveText(text);
+    if(shown){
+      if(!tx){if(!tk)bub.innerHTML='';st=null;tx=document.createElement('div');bub.appendChild(tx);}
+      renderContent(tx,shown);
+    }else if(tx){tx.remove();tx=null;}
+    if(stick){const me=document.getElementById('msgs');me.scrollTop=me.scrollHeight;}
+  }
+  const kick=()=>{if(!raf)raf=requestAnimationFrame(render)};
+  return {
+    push(ev){
+      if(ev.type==='think'){if(!t0)t0=Date.now();think+=ev.s;}
+      else if(ev.type==='text'){if(t0&&!sec)sec=Math.max(1,Math.round((Date.now()-t0)/1000));text+=ev.s;}
+      else if(ev.type==='phase'){
+        if(ev.s==='lookup')text='';
+        if(!tk&&!tx){
+          if(!st){bub.innerHTML=TYPING;st=document.createElement('span');st.className='typing-l';bub.appendChild(st);}
+          st.textContent=PHASE_TXT[ev.s]||'';
+        }
+      }else return;
+      kick();
+    },
+    reset(){think='';text='';tk=tx=st=null;t0=sec=0;bub.innerHTML=TYPING;}
+  };
+}
+// 读 /api/chat 的回应: 逐字的一行一个事件,读到 done 为止;老式的一整个 JSON 也认
+async function readChat(r,live){
+  const ct=(r.headers&&r.headers.get('content-type'))||'';
+  if(!ct.includes('ndjson')){let j=null;try{j=await r.json()}catch(e){}return {code:r.status,body:j}}
+  let result=null;
+  const onLine=line=>{
+    if(!line.trim())return;
+    let ev;try{ev=JSON.parse(line)}catch(e){return}
+    if(ev.type==='done')result={code:ev.code,body:ev.body};
+    else live.push(ev);
+  };
+  if(!r.body||!r.body.getReader){const t=await r.text();t.split('\n').forEach(onLine);return result}
+  const rd=r.body.getReader(),dec=new TextDecoder();let buf='';
+  while(!result){
+    const {value,done}=await rd.read();
+    if(done)break;
+    buf+=dec.decode(value,{stream:!0});
+    let nl;
+    while(!result&&(nl=buf.indexOf('\n'))>=0){onLine(buf.slice(0,nl));buf=buf.slice(nl+1)}
+  }
+  if(!result&&buf)onLine(buf);
+  try{rd.cancel()}catch(e){}
+  return result;
+}
+async function stopReply(){
+  const t=curTurn;if(!t||t.stopped)return;
+  t.stopped=!0;
+  try{await fetch('/api/chat/stop',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session_id:t.sid,message:t.text,regenerate:t.regen||undefined})})}catch(e){}
+}
+async function postMessage(text,again,opt){
+  opt=opt||{};
+  if(loading)return;setBusy(!0);
   document.getElementById('welcome').style.display='none';
   let u=again;
   if(!u){
@@ -1360,31 +1514,46 @@ async function postMessage(text,again){
     renderContent(u.bub,text);
     userActs(u,text);
   }
-  const parts=addRow('assistant');
-  parts.bub.innerHTML='<span class="typing"><i></i><i></i><i></i></span>';
-  const sid=sessionId;rememberSession();savePending(sid,text);
+  const parts=addRow('assistant');parts.prevUser=u;
+  parts.bub.innerHTML=TYPING;
+  const live=liveView(parts);
+  const sid=sessionId;rememberSession();savePending(sid,text,opt.regen);
+  const turn=curTurn={sid,text,regen:opt.regen||'',stopped:!1};
   let d=null,why='';
   for(let attempt=0;attempt<2&&!d;attempt++){
-    if(attempt){await waitVisible();await new Promise(r=>setTimeout(r,1500));}
+    if(attempt){
+      if(turn.stopped)break;
+      await waitVisible();await new Promise(r=>setTimeout(r,1500));
+      live.reset();
+    }
     try{
       // 通话中额外关掉思考 —— 电话里等不起
-      const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session_id:sid,message:text,persona,tools_off:toolsOffList(callOpen?['think']:null)})});
-      let j=null;try{j=await r.json()}catch(e){}
-      if(r.ok&&j&&typeof j.reply==='string'){d=j;break}
-      why=j&&j.error?'他那边出了点错':'连接断了,他没收到';
-      if(r.status>=400&&r.status<500)break; // 请求本身有问题,再发也一样
+      const body={session_id:sid,message:text,persona,tools_off:toolsOffList(callOpen?['think']:null),stream:!0};
+      if(opt.regen)body.regenerate=opt.regen;
+      const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      const res=await readChat(r,live);
+      if(res){
+        const j=res.body;
+        if(res.code===200&&j&&typeof j.reply==='string'){d=j;break}
+        why=j&&j.error?'他那边出了点错':'连接断了,他没收到';
+        if(res.code>=400&&res.code<500)break; // 请求本身有问题,再发也一样
+      }else why='连接断了,他没收到';
     }catch(e){why='连接断了,他没收到';}
   }
   if(d){
-    fillAssistant(parts,d.reply||'(空)',!0);
-    if(getPending()&&getPending().text===text)clearPending();
-    if(callOpen)speakAsync(d.reply);
+    if(d.user_id)u.id=d.user_id;
+    userActs(u,text);
+    if(d.stopped&&!d.reply)parts.row.remove(); // 停在他开口之前: 这一轮当没回
+    else{parts.id=d.reply_id||null;fillAssistant(parts,d.reply||'(空)',!0);}
+    const p=getPending();if(p&&p.text===text)clearPending();
+    if(callOpen&&d.reply)speakAsync(d.reply);
     refreshSessions();
   }else{
     parts.row.remove();
-    markFailed(u,text,why);
+    markFailed(u,text,why,opt);
   }
-  loading=!1;
+  if(curTurn===turn)curTurn=null;
+  setBusy(!1);markLast();
 }
 
 // ═══ Voice Call ═══════════════════════════════════════
@@ -1571,7 +1740,7 @@ function showZhSubtitle(text){
 
 async function speakAsync(text){
   // 思考链、工具标记、表情包暗号和心声 [os:...] 不朗读、不进字幕
-  text=String(text||'').replace(/\[tsum\][\s\S]*?\[\/tsum\]/g,' ').replace(/\[think\][\s\S]*?\[\/think\]/g,' ').replace(/\[tcalls\][\s\S]*?\[\/tcalls\]/g,' ').replace(/\[tools\][\s\S]*?\[\/tools\]/g,' ').replace(/\[sticker:[^\]]+\]/g,' ').replace(/\[os:[\s\S]*?\]/g,' ').trim();
+  text=String(text||'').replace(/\[tsec\]\d*\[\/tsec\]/g,' ').replace(/\[tsum\][\s\S]*?\[\/tsum\]/g,' ').replace(/\[think\][\s\S]*?\[\/think\]/g,' ').replace(/\[tcalls\][\s\S]*?\[\/tcalls\]/g,' ').replace(/\[tools\][\s\S]*?\[\/tools\]/g,' ').replace(/\[sticker:[^\]]+\]/g,' ').replace(/\[os:[\s\S]*?\]/g,' ').trim();
   if(!text)return;
   speakQueue=splitForTTS(text);
   showZhSubtitle(text);
