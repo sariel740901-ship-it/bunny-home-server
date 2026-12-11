@@ -352,12 +352,18 @@ fetch('/api/mood/timeline').then(r=>r.json()).then(d=>{
 }).catch(()=>{});
 
 // 动态红点
-fetch('/api/moments?limit=1').then(r=>r.json()).then(d=>{
-  // 认"最近一次动静"(新动态或新评论),不只认最新动态的 id —— 他在旧动态下留言也会亮
-  const latest=(d&&d.last_activity)||'';
-  const seen=localStorage.getItem('bunny_moments_seen_at')||'';
-  if(latest&&latest>seen)document.getElementById('mdot').classList.add('show');
-}).catch(()=>{});
+// 认"最近一次动静"(新动态或新评论),不只认最新动态的 id —— 他在旧动态下留言也会亮。
+// 按时间比,不按字符串比;从动态页返回、切回这个页面时再看一次,看过就灭。
+function checkMomentsDot(){
+  fetch('/api/moments?limit=1').then(r=>r.json()).then(d=>{
+    const latest=Date.parse((d&&d.last_activity)||'')||0;
+    const seen=Date.parse(localStorage.getItem('bunny_moments_seen_at')||'')||0;
+    document.getElementById('mdot').classList.toggle('show',latest>seen);
+  }).catch(()=>{});
+}
+checkMomentsDot();
+window.addEventListener('pageshow',e=>{if(e.persisted)checkMomentsDot()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkMomentsDot()});
 </script>
 </body>
 </html>

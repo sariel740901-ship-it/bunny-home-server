@@ -303,7 +303,7 @@ body.kb .tabbar{display:none}
   <input type="file" id="chatImgInp" accept="image/*" style="display:none">
   <footer class="input">
     <div class="composer">
-      <textarea id="inp" placeholder="说点什么…" rows="1" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();send()}"></textarea>
+      <textarea id="inp" placeholder="说点什么…" rows="1" enterkeyhint="enter"></textarea>
       <div class="crow">
         <span class="sp"></span>
         <button class="plus-btn" id="plusBtn" onclick="togglePlus()" aria-label="更多">+</button>
@@ -1156,7 +1156,7 @@ async function newSession(){
 
 async function send(){
   const inp=document.getElementById('inp'),text=inp.value.trim();
-  if(!text||loading)return;inp.value='';
+  if(!text||loading)return;inp.value='';fitInp();
   await postMessage(text);
 }
 async function sendSticker(name){
@@ -1385,16 +1385,42 @@ async function speakAsync(text){
   speaking=!1;
 }
 
+// ═══ 输入框: 回车换行,点「发送」才发 ═══
+// 电脑上 Ctrl/⌘+回车 也能发;拼音输入法选字时按的回车不算。
+// 框会跟着行数长高,到 120px 为止,再多就在框里滚。
+function fitInp(){
+  const inp=document.getElementById('inp');
+  inp.style.height='auto';
+  inp.style.height=Math.min(inp.scrollHeight,120)+'px';
+}
+(function(){
+  const inp=document.getElementById('inp');
+  inp.addEventListener('keydown',e=>{
+    if(e.key!=='Enter'||e.isComposing||e.keyCode===229)return;
+    if(e.ctrlKey||e.metaKey){e.preventDefault();send()}
+  });
+  inp.addEventListener('input',fitInp);
+})();
+
 // ═══ 底部 tab: 打字时收起 + 动态红点 ═══
+// 红点认"最近一次动静"(新动态或新评论)的时间,和动态页、小屋、游戏室同一把尺子:
+// 动态页一打开就把 bunny_moments_seen_at 推到最新,这里就不亮了。
+// (以前这页认的是旧的 bunny_moments_seen,动态页早就不写它了,所以这页的红点永远不灭。)
+function checkMomentsDot(){
+  fetch('/api/moments?limit=1').then(r=>r.json()).then(d=>{
+    const latest=Date.parse((d&&d.last_activity)||'')||0;
+    const seen=Date.parse(localStorage.getItem('bunny_moments_seen_at')||'')||0;
+    document.getElementById('mdot').classList.toggle('show',latest>seen);
+  }).catch(()=>{});
+}
 (function(){
   const inp=document.getElementById('inp');
   inp.addEventListener('focus',()=>document.body.classList.add('kb'));
   inp.addEventListener('blur',()=>setTimeout(()=>document.body.classList.remove('kb'),150));
-  fetch('/api/moments?limit=1').then(r=>r.json()).then(d=>{
-    const latest=(d&&d.moments&&d.moments[0]&&d.moments[0].id)||0;
-    const seen=parseInt(localStorage.getItem('bunny_moments_seen')||'0',10);
-    if(latest>seen)document.getElementById('mdot').classList.add('show');
-  }).catch(()=>{});
+  checkMomentsDot();
+  // 从动态页按返回回来时,页面可能是从缓存里原样拿出来的,要再看一次
+  window.addEventListener('pageshow',e=>{if(e.persisted)checkMomentsDot()});
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkMomentsDot()});
 })();
 </script>
 </body>
