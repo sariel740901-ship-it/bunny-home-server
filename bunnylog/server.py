@@ -116,8 +116,31 @@ def _clean(text) -> str:
     text = re.sub(r"\[img\][\s\S]*?\[/img\]", "[图片]", text)
     text = re.sub(r"\[seen\]([\s\S]*?)\[/seen\]", lambda m: "(图里是: " + m.group(1).strip()[:120] + ")", text)
     # 工具调用明细是给界面看的 JSON,档案里只留一行名字,别把整段检索结果灌进来
+    notes = _media_notes(text)
     text = re.sub(r"\[tcalls\]([\s\S]*?)\[/tcalls\]", _tcalls_names, text)
-    return text
+    # 他用工具发的表情、语音: 档案里写成一行,官端的他也知道那边发过什么
+    return (text.rstrip() + "\n" + notes) if notes else text
+
+
+def _media_notes(text) -> str:
+    import json
+    import re
+    m = re.search(r"\[tcalls\]([\s\S]*?)\[/tcalls\]", str(text or ""))
+    if not m:
+        return ""
+    try:
+        calls = json.loads(m.group(1))
+    except Exception:
+        return ""
+    out = []
+    for c in calls if isinstance(calls, list) else []:
+        if not isinstance(c, dict) or c.get("st") != "ok":
+            continue
+        if c.get("media") == "sticker":
+            out.append("〔发了表情: " + str(c.get("q") or "") + "〕")
+        elif c.get("media") == "voice":
+            out.append("〔发了语音: 「" + str(c.get("r") or "") + "」〕")
+    return "\n".join(out)
 
 
 def _tcalls_names(m) -> str:
@@ -125,7 +148,7 @@ def _tcalls_names(m) -> str:
     try:
         calls = json.loads(m.group(1))
         names = [str(c.get("n") or c.get("k") or "") for c in calls
-                 if isinstance(c, dict) and c.get("st") != "empty"]
+                 if isinstance(c, dict) and c.get("st") != "empty" and not c.get("media")]
     except Exception:
         names = []
     names = [n for i, n in enumerate(names) if n and n not in names[:i]]

@@ -95,6 +95,27 @@ body.his-flat .bubble.assistant{background:none;border:none;box-shadow:none;padd
 @keyframes wv{0%,100%{transform:scaleY(.6);opacity:.5}50%{transform:scaleY(1.5);opacity:1}}
 .vdur{font-size:12px;opacity:.6}
 
+/* 他用工具发的表情/语音: 一行"发了表情 · 名字",下面是图或语音条 (照 Claude 的工具调用) */
+.mc{margin:8px 0 2px;font-family:var(--ui);font-size:13px;color:var(--muted);white-space:normal}
+.mc summary{list-style:none;cursor:pointer;user-select:none;-webkit-user-select:none;display:inline-flex;align-items:center;gap:6px;padding:3px 8px 3px 6px;margin-left:-6px;border-radius:8px;transition:background .15s,color .15s}
+.mc summary::-webkit-details-marker{display:none}
+.mc summary:hover{background:var(--chip);color:var(--text)}
+.mc .mc-ic{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+.mc .mc-ar{display:inline-block;transition:transform .15s;opacity:.7}
+.mc[open]>summary .mc-ar{transform:rotate(90deg)}
+.mc-body{padding:4px 0 0}
+.mc-body img.sticker{margin:0}
+.mc-voice{display:inline-flex;flex-direction:column;gap:4px;max-width:100%}
+.mc-voice .vbar{padding:8px 14px;border-radius:16px;background:var(--chip);color:var(--text);min-width:110px;width:fit-content}
+.mc-voice .vtx{font-size:12px;color:var(--muted);background:none;border:none;padding:0 2px;cursor:pointer;text-align:left;font-family:inherit;width:fit-content}
+.mc-voice .vtext{font-family:var(--reply-font);font-size:14px;color:var(--text);line-height:1.6;padding:2px 2px 0;display:none}
+.mc-voice.show .vtext{display:block}
+.abtn2.playing{color:var(--accent,#d97757)}
+.bubble img.photo{cursor:zoom-in}
+.lightbox{position:fixed;inset:0;z-index:200;background:rgba(0,0,0,.86);display:flex;align-items:center;justify-content:center;padding:env(safe-area-inset-top) 12px env(safe-area-inset-bottom);cursor:zoom-out;animation:lbin .18s ease}
+.lightbox img{max-width:100%;max-height:100%;border-radius:8px;object-fit:contain}
+@keyframes lbin{from{opacity:0}to{opacity:1}}
+
 /* 内心OS: 没说出口的心思 (灰色小字,点击折叠) */
 .os{margin-top:7px;padding-top:6px;border-top:1px dashed color-mix(in srgb,currentColor 22%,transparent);font-size:12.5px;color:var(--muted);cursor:pointer;line-height:1.6}
 .os.collapsed .os-text{display:none}
@@ -633,6 +654,7 @@ function toolOn(key){
 function toolsOffList(extra){
   const off=[];
   if(decor.tools)for(const k in decor.tools)if(decor.tools[k]===!1)off.push(k);
+  for(const k of TOOLS_OFF_BY_DEFAULT)if(!toolOn(k)&&!off.includes(k))off.push(k);
   if(extra)for(const k of extra)if(!off.includes(k))off.push(k);
   return off;
 }
@@ -805,7 +827,7 @@ function renderContent(el,content){
       if(j%2){ // 奇数段是表情名
         const name=parts[j].trim(),url=stickerMap[name];
         if(url){const img=document.createElement('img');img.src=url;img.alt=name;img.className='sticker';el.appendChild(img);}
-        else el.appendChild(document.createTextNode('['+parts[j]+']'));
+        // 名字对不上的不露暗号
       }else if(parts[j])el.appendChild(document.createTextNode(parts[j]));
     }
   }
@@ -1041,14 +1063,75 @@ function userActs(parts,text){
   parts.wrap.appendChild(acts);
 }
 const IC_THINK='<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>';
+const IC_SMILE='<svg class="mc-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M8.5 14.2c.9 1.2 2.1 1.8 3.5 1.8s2.6-.6 3.5-1.8"/><path d="M9.2 9.6h.01M14.8 9.6h.01" stroke-width="2.4"/></svg>';
+const IC_MIC='<svg class="mc-ic" viewBox="0 0 24 24"><rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5"/></svg>';
+const IC_SPEAK='<svg viewBox="0 0 24 24"><path d="M4.5 9.5h3l4-3.5v12l-4-3.5h-3z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>';
+// 正文里的 [sticker:名字] 摘出来(老消息、他偶尔照老习惯写的),正文不留暗号
+function pullStickers(text){
+  const stickers=[];
+  text=String(text||'').replace(/\[sticker:([^\]]*)\]/g,(m,n)=>{n=n.trim();if(n&&stickerMap[n]&&!stickers.includes(n))stickers.push(n);return ''});
+  return {text:text.replace(/[ \t]+\n/g,'\n').replace(/\n{3,}/g,'\n\n').trim(),stickers};
+}
+// 一次"发表情 / 发语音"的调用: 一行说明,点一下收起;下面是表情图或语音条
+function renderMedia(c,bare){
+  if(c.media==='sticker'){
+    const url=stickerMap[c.q];
+    if(bare||!url){ // 只发了一张表情的那条: 不加说明行,像聊天软件那样直接是图
+      const d=document.createElement('div');
+      if(url){const im=document.createElement('img');im.className='sticker';im.src=url;im.alt=c.q;d.appendChild(im);}
+      return d;
+    }
+  }
+  const box=document.createElement('details');box.className='mc';box.open=!0;
+  const hd=document.createElement('summary');
+  const body=document.createElement('div');body.className='mc-body';
+  if(c.media==='sticker'){
+    hd.innerHTML=IC_SMILE;
+    const l=document.createElement('span');l.textContent='发了表情 · '+c.q;hd.appendChild(l);
+    const im=document.createElement('img');im.className='sticker';im.src=stickerMap[c.q];im.alt=c.q;body.appendChild(im);
+  }else{
+    const words=String(c.r||'');
+    hd.innerHTML=IC_MIC;
+    const l=document.createElement('span');l.textContent='发了语音 · '+estDur(words)+'"';hd.appendChild(l);
+    const v=document.createElement('div');v.className='mc-voice';
+    const vb=document.createElement('div');vb.className='vbar';
+    vb.innerHTML='<span class="waves"><i></i><i></i><i></i><i></i><i></i></span><span class="vdur">'+estDur(words)+'"</span>';
+    vb.onclick=e=>{e.stopPropagation();playVoice(vb,words)};
+    const tx=document.createElement('button');tx.className='vtx';tx.textContent='转文字';
+    const vt=document.createElement('div');vt.className='vtext';vt.textContent=words;
+    tx.onclick=e=>{e.stopPropagation();v.classList.toggle('show');tx.textContent=v.classList.contains('show')?'收起文字':'转文字'};
+    v.appendChild(vb);v.appendChild(tx);v.appendChild(vt);body.appendChild(v);
+  }
+  const ar=document.createElement('span');ar.className='mc-ar';ar.textContent='›';hd.appendChild(ar);
+  box.appendChild(hd);box.appendChild(body);
+  return box;
+}
+// 回复下面的小喇叭: 点了才合成,用他的声音念这条
+function speakBtn(text){
+  return actBtn(IC_SPEAK,'朗读',b=>playVoice(b,text));
+}
+// 点图片看大图
+document.addEventListener('click',e=>{
+  const im=e.target.closest&&e.target.closest('.bubble img.photo');
+  if(!im)return;
+  const lb=document.createElement('div');lb.className='lightbox';
+  const big=document.createElement('img');big.src=im.src;lb.appendChild(big);
+  lb.onclick=()=>lb.remove();
+  document.body.appendChild(lb);
+});
 // live=true 是刚说的这句;历史消息不挂语音条,免得翻记录就烧掉语音额度
 function fillAssistant(parts,content,live){
   const {think,sum,sec,rest}=splitThink(content);
-  const {calls,rest:rest2}=splitTools(rest);
-  const {text,os}=splitOS(rest2);
-  const bub=parts.bub;bub.innerHTML='';
+  const {calls:allCalls,rest:rest2}=splitTools(rest);
+  const {text:rawText,os}=splitOS(rest2);
+  // 表情/语音是他用工具发的,单独画;老消息里写在正文的 [sticker:…] 也挪出来按同样的样子画
+  const media=allCalls.filter(c=>c&&c.media);
+  const calls=allCalls.filter(c=>!(c&&c.media));
+  const {text,stickers}=pullStickers(rawText);
+  for(const n of stickers)if(!media.some(m=>m.media==='sticker'))media.push({k:'sticker',n:'发表情',st:'ok',q:n,media:'sticker'});
+  const bub=parts.bub;bub.innerHTML='';parts.final=!0;
   parts.wrap.querySelectorAll(':scope>.acts,:scope>.tout,:scope>.meta').forEach(e=>e.remove());
-  const stickerOnly=/^\s*\[sticker:[^\]]+\]\s*$/.test(text);
+  const stickerOnly=!text&&!think&&!sum&&!calls.length&&media.length>0&&media.every(m=>m.media==='sticker');
   bub.classList.toggle('sticker-only',stickerOnly);
   // 思考链: 一行「思考了 N 秒 ›」(有小结就显示小结),点一下原地展开看他想了什么
   if((think||sum)&&!stickerOnly){
@@ -1064,14 +1147,9 @@ function fillAssistant(parts,content,live){
   }
   // 工具调用: 这一轮他真实调用过的,折成一行;点开看每次查了什么、拿回什么
   if(calls.length&&!stickerOnly)bub.appendChild(renderToolCalls(calls));
-  const speech=stickerOnly?'':text.replace(/\[sticker:[^\]]+\]/g,' ').trim();
-  if(toolOn('voice')&&speech&&live){
-    const vb=document.createElement('div');vb.className='vbar';
-    vb.innerHTML='<span class="waves"><i></i><i></i><i></i><i></i><i></i></span><span class="vdur">'+estDur(speech)+'"</span>';
-    vb.onclick=()=>playVoice(vb,speech);
-    bub.appendChild(vb);
-  }
-  const t=document.createElement('div');renderContent(t,text);bub.appendChild(t);
+  const speech=text.trim();
+  if(text){const t=document.createElement('div');renderContent(t,text);bub.appendChild(t);}
+  for(const m of media)bub.appendChild(renderMedia(m,stickerOnly));
   if(os){
     const o=document.createElement('div');o.className='os';
     const s=document.createElement('span');s.className='os-text';s.textContent=os;
@@ -1079,12 +1157,13 @@ function fillAssistant(parts,content,live){
     bub.appendChild(o);
   }
   // 下面一排: 复制 / 重新生成 / 译 (中文为主的回复不用译;外文占大头才出现)
-  if(!speech)return;
+  if(!speech&&!media.length)return;
   const acts=document.createElement('div');acts.className='acts';
-  acts.appendChild(copyBtn(()=>plainText(text)));
+  if(speech)acts.appendChild(copyBtn(()=>plainText(text)));
+  if(speech&&toolOn('voice'))acts.appendChild(speakBtn(speech));
   if(parts.prevUser)acts.appendChild(regenBtn(parts));
   parts.wrap.appendChild(acts);
-  if(needsTrans(speech)){
+  if(speech&&needsTrans(speech)){
     const btn=document.createElement('button');btn.className='abtn2';btn.textContent='译';
     const out=document.createElement('div');out.className='tout';
     btn.onclick=()=>toggleTrans(btn,out,speech,os);
@@ -1431,13 +1510,14 @@ function liveText(t){
   if(lb>=0&&t.indexOf(']',lb)<0&&t.length-lb<60)t=t.slice(0,lb); // 半截的 [sticker:…
   return t.replace(/\n{3,}/g,'\n\n').trim();
 }
-const PHASE_TXT={recall:'想起你们的事…',lookup:'翻记忆…'};
+const PHASE_TXT={recall:'想起你们的事…',lookup:'翻记忆…',media:'…'};
 const TYPING='<span class="typing"><i></i><i></i><i></i></span>';
 function liveView(parts){
   const bub=parts.bub;
-  let think='',text='',raf=0,tk=null,tkL=null,tkB=null,tx=null,st=null,t0=0,sec=0;
+  let think='',text='',raf=0,tk=null,tkL=null,tkB=null,tx=null,st=null,t0=0,sec=0,media=[],mx=null;
   function render(){
     raf=0;
+    if(parts.final)return; // 定稿已经画好了,晚到的一帧不再往上叠
     const stick=nearBottom(140);
     if(think&&!tk){
       bub.innerHTML='';st=null;
@@ -1452,9 +1532,13 @@ function liveView(parts){
     if(tk){tkB.textContent=think;if(sec)tkL.textContent='思考了 '+sec+' 秒';}
     const shown=liveText(text);
     if(shown){
-      if(!tx){if(!tk)bub.innerHTML='';st=null;tx=document.createElement('div');bub.appendChild(tx);}
-      renderContent(tx,shown);
+      if(!tx){if(!tk&&!mx)bub.innerHTML='';st=null;tx=document.createElement('div');if(mx)bub.insertBefore(tx,mx);else bub.appendChild(tx);}
+      renderContent(tx,pullStickers(shown).text);
     }else if(tx){tx.remove();tx=null;}
+    if(media.length){
+      if(!mx){if(!tk&&!tx)bub.innerHTML='';st=null;mx=document.createElement('div');bub.appendChild(mx);} // 排在正文后面
+      if(mx.childNodes.length!==media.length){mx.innerHTML='';for(const m of media)mx.appendChild(renderMedia(m));}
+    }
     if(stick){const me=document.getElementById('msgs');me.scrollTop=me.scrollHeight;}
   }
   const kick=()=>{if(!raf)raf=requestAnimationFrame(render)};
@@ -1462,16 +1546,17 @@ function liveView(parts){
     push(ev){
       if(ev.type==='think'){if(!t0)t0=Date.now();think+=ev.s;}
       else if(ev.type==='text'){if(t0&&!sec)sec=Math.max(1,Math.round((Date.now()-t0)/1000));text+=ev.s;}
+      else if(ev.type==='media'){if(ev.c&&ev.c.media)media.push(ev.c);}
       else if(ev.type==='phase'){
         if(ev.s==='lookup')text='';
-        if(!tk&&!tx){
+        if(!tk&&!tx&&!mx){
           if(!st){bub.innerHTML=TYPING;st=document.createElement('span');st.className='typing-l';bub.appendChild(st);}
           st.textContent=PHASE_TXT[ev.s]||'';
         }
       }else return;
       kick();
     },
-    reset(){think='';text='';tk=tx=st=null;t0=sec=0;bub.innerHTML=TYPING;}
+    reset(){think='';text='';tk=tx=st=mx=null;media=[];t0=sec=0;bub.innerHTML=TYPING;}
   };
 }
 // 读 /api/chat 的回应: 逐字的一行一个事件,读到 done 为止;老式的一整个 JSON 也认
@@ -1528,7 +1613,7 @@ async function postMessage(text,again,opt){
     }
     try{
       // 通话中额外关掉思考 —— 电话里等不起
-      const body={session_id:sid,message:text,persona,tools_off:toolsOffList(callOpen?['think']:null),stream:!0};
+      const body={session_id:sid,message:text,persona,tools_off:toolsOffList(callOpen?['think','voice']:null),stream:!0};
       if(opt.regen)body.regenerate=opt.regen;
       const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
       const res=await readChat(r,live);
@@ -1683,7 +1768,7 @@ async function sendVoiceText(text){
   lastVoiceText=text;lastVoiceAt=now;
   try{
     // 通话时永远不带思考 —— 接得快比想得深重要
-    const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session_id:sessionId,message:text,persona,tools_off:toolsOffList(['think'])})});
+    const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session_id:sessionId,message:text,persona,tools_off:toolsOffList(['think','voice'])})});
     const d=await r.json();
     const reply=d.reply||'';
     if(reply)speakAsync(reply);
