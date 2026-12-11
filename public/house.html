@@ -191,7 +191,7 @@ function esc(s){const d=document.createElement('div');d.textContent=s==null?'':S
 // 他此刻的心: 平常只露状态+疲惫,点开看具体心情值(每条一个浅色)
 const CONS={awake:'醒着',sleeping:'睡着了',drowsy:'昏昏欲睡',dreaming:'在做梦'};
 // 具体的心情用 英文 · 中文 显示(英文 key 来自心潮,中文是短词)
-const DRIVE_ZH={possess:'占有欲',monitor:'惦记',crave:'黏人',share:'分享欲',libido:'渴望',curiosity:'好奇',boredom:'无聊',social:'想热闹',duty:'责任感',reflection:'沉淀',grieve:'难过',anger:'生气'};
+const DRIVE_ZH={possess:'占有欲',monitor:'惦记',crave:'黏人',share:'分享欲',libido:'渴望',curiosity:'好奇',boredom:'无聊',social:'想热闹',duty:'责任感',reflection:'沉淀',grieve:'难过',anger:'生气',favored:'偏爱'};
 const cap=s=>s?s.charAt(0).toUpperCase()+s.slice(1):'';
 function driveLabel(dr){
   if(dr.key)return cap(dr.key)+' · '+(DRIVE_ZH[dr.key]||String(dr.label||dr.name||'').split(/[、,，]/)[0]||dr.key);
@@ -224,6 +224,20 @@ function fmtAt(iso){
   const today=new Date();
   return (t.toDateString()===today.toDateString()?'':(t.getMonth()+1)+'/'+t.getDate()+' ')+hm;
 }
+// 情绪线(心潮 3.3+): 愉悦 / 唤醒 两根条,加上此刻的心情词和最近一次起因;老心潮提示升级
+const CAUSE_ZH={companionship:'陪着说话',affection:'她撒娇关心',intimacy:'很亲密',sharing:'她分享',discovery:'一起发现',task_progress:'一起做成事',reflection:'聊心事',conflict:'闹别扭',loss:'难过失落',reconciliation:'和好',slighted:'被冷落',empathy:'心疼她',helped:'被她帮到',intrigued:'被勾起好奇'};
+function emotionHTML(d){
+  const e=d.emotion;
+  if(!e)return '<div class="lab" style="margin-top:8px;font-size:12.5px">心情线: 这版心潮'+(d.version?'('+esc(d.version)+')':'')+'还没有情绪层,升级到 4.x 才有</div>';
+  const pct=v=>Math.max(0,Math.min(100,Math.round((Number(v)||0)*100)));
+  let h='<div style="margin-top:8px"><span class="lab">此刻: </span>'+esc(e.shown||e.label||'—')+'</div>'
+    +'<div class="lab" style="margin-top:6px;font-size:12.5px">愉悦 '+pct(e.valence)+'%</div>'
+    +'<div class="bar" style="margin-bottom:2px"><i style="width:'+pct(e.valence)+'%;background:#e3cf9e"></i></div>'
+    +'<div class="lab" style="margin-top:6px;font-size:12.5px">唤醒 '+pct(e.arousal)+'%</div>'
+    +'<div class="bar" style="margin-bottom:2px"><i style="width:'+pct(e.arousal)+'%;background:#a9bede"></i></div>';
+  if(e.lastCause)h+='<div class="lab" style="margin-top:6px;font-size:12.5px">上次起伏: '+esc(CAUSE_ZH[e.lastCause]||e.lastCause)+(e.lastCauseAt?' · '+fmtAt(e.lastCauseAt):'')+'</div>';
+  return h;
+}
 function loadMood(){
 fetch('/api/mood').then(r=>r.json()).then(d=>{
   const el=document.getElementById('moodBody');
@@ -233,7 +247,8 @@ fetch('/api/mood').then(r=>r.json()).then(d=>{
   el.innerHTML='<div><span class="lab">状态: </span>'+(CONS[d.consciousness]||d.consciousness||'—')
     +(d.idleMinutes!=null?'<span class="lab"> · 独处了 </span>'+Math.round(d.idleMinutes)+'<span class="lab"> 分钟</span>':'')+'</div>'
     +'<div class="lab" style="margin-top:6px;font-size:12.5px">疲惫 '+fat+'%</div>'
-    +'<div class="bar" style="margin-bottom:2px"><i style="width:'+Math.min(100,fat)+'%;background:#c9b8a8"></i></div>';
+    +'<div class="bar" style="margin-bottom:2px"><i style="width:'+Math.min(100,fat)+'%;background:#c9b8a8"></i></div>'
+    +emotionHTML(d);
   // 全量十二维,按强弱排 —— 上游 topDrives 只给前 4 条,不够看
   const all=(d.drives&&d.drives.length?d.drives:(d.topDrives||[]));
   const bars=[...all].sort((a,b)=>((b.value??b.intensity??0)-(a.value??a.intensity??0)));
