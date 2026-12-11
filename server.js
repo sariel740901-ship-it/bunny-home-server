@@ -117,7 +117,8 @@ function ombreItemText(it) {
   return text || name;
 }
 
-async function ombreRecall(query, maxItems = 5) {
+// trace(可选): 传个空对象进来,失败时会填上 trace.err —— 聊天界面靠它显示"这次没连上"
+async function ombreRecall(query, maxItems = 5, trace) {
   if (!OMBRE_URL || !OMBRE_PASSWORD || !query) return '';
   const searchUrl = OMBRE_URL + '/api/search?q=' + encodeURIComponent(query.slice(0, 200));
   try {
@@ -127,7 +128,7 @@ async function ombreRecall(query, maxItems = 5) {
       await ombreLogin();
       resp = await fetch(searchUrl, { headers: { Cookie: ombreCookie }, timeout: 6000 });
     }
-    if (!resp.ok) return '';
+    if (!resp.ok) { if (trace) trace.err = '记忆库回了 HTTP ' + resp.status; return ''; }
     const data = await resp.json();
     const items = Array.isArray(data) ? data
       : (data.results || data.buckets || data.items || data.data || []);
@@ -136,6 +137,7 @@ async function ombreRecall(query, maxItems = 5) {
       .map(t => '· ' + t).join('\n').slice(0, 1500);
   } catch (e) {
     console.error('ombre recall skipped:', e.message);
+    if (trace) trace.err = '记忆库没连上: ' + e.message;
     return '';
   }
 }
@@ -143,9 +145,9 @@ async function ombreRecall(query, maxItems = 5) {
 // 自然浮现: OB 的 /breath-hook —— 无查询、按活跃度加权采样的"忽然想起"。
 // 结果缓存 10 分钟,像一段心绪,不逐句刷新。
 let surfaceCache = { text: '', at: 0 };
-async function ombreSurface() {
+async function ombreSurface(trace) {
   if (!OMBRE_URL || !OMBRE_PASSWORD) return '';
-  if (Date.now() - surfaceCache.at < 10 * 60e3) return surfaceCache.text;
+  if (Date.now() - surfaceCache.at < 10 * 60e3) { if (trace) trace.cached = true; return surfaceCache.text; }
   const doHook = () => fetch(OMBRE_URL + '/breath-hook', {
     headers: { Cookie: ombreCookie }, timeout: 6000
   });
@@ -153,7 +155,7 @@ async function ombreSurface() {
     if (!ombreCookie) await ombreLogin();
     let resp = await doHook();
     if (resp.status === 401 || resp.status === 403) { await ombreLogin(); resp = await doHook(); }
-    if (!resp.ok) return '';
+    if (!resp.ok) { if (trace) trace.err = '记忆库回了 HTTP ' + resp.status; return ''; }
     let text = '';
     const ct = resp.headers.get('content-type') || '';
     if (ct.includes('json')) {
@@ -169,6 +171,7 @@ async function ombreSurface() {
     return surfaceCache.text;
   } catch (e) {
     console.error('ombre surface skipped:', e.message);
+    if (trace) trace.err = '记忆库没连上: ' + e.message;
     return '';
   }
 }
@@ -340,20 +343,21 @@ const XINCHAO_URL = (process.env.XINCHAO_URL || '').replace(/\/$/, '');
 const XINCHAO_TOKEN = process.env.XINCHAO_TOKEN || '';
 
 let xinchaoCache = { text: '', at: 0 };
-async function xinchaoMood() {
+async function xinchaoMood(trace) {
   if (!XINCHAO_URL || !XINCHAO_TOKEN) return '';
-  if (Date.now() - xinchaoCache.at < 5 * 60e3) return xinchaoCache.text;
+  if (Date.now() - xinchaoCache.at < 5 * 60e3) { if (trace) trace.cached = true; return xinchaoCache.text; }
   try {
     const resp = await fetch(
       XINCHAO_URL + '/v1/context?session_id=bunny&mode=turn&max_tokens=900',
       { headers: { Authorization: 'Bearer ' + XINCHAO_TOKEN }, timeout: 5000 });
-    if (!resp.ok) return '';
+    if (!resp.ok) { if (trace) trace.err = '心潮回了 HTTP ' + resp.status; return ''; }
     const d = await resp.json();
     const text = (d && typeof d.additionalContext === 'string') ? d.additionalContext.trim() : '';
     xinchaoCache = { text: text.slice(0, 2000), at: Date.now() };
     return xinchaoCache.text;
   } catch (e) {
     console.error('xinchao mood skipped:', e.message);
+    if (trace) trace.err = '心潮没连上: ' + e.message;
     return '';
   }
 }
@@ -361,13 +365,13 @@ async function xinchaoMood() {
 // 梦的完整内容: 走 /v1/state(同一把 SERVICE_TOKEN)拿 recentDreams 的正文。
 // 只取 48 小时内、最新 2 条、每条截断 —— 让他真的"记得昨晚的梦",而不是只剩余韵。
 let dreamCache = { text: '', at: 0 };
-async function xinchaoDreams() {
+async function xinchaoDreams(trace) {
   if (!XINCHAO_URL || !XINCHAO_TOKEN) return '';
-  if (Date.now() - dreamCache.at < 10 * 60e3) return dreamCache.text;
+  if (Date.now() - dreamCache.at < 10 * 60e3) { if (trace) trace.cached = true; return dreamCache.text; }
   try {
     const resp = await fetch(XINCHAO_URL + '/v1/state',
       { headers: { Authorization: 'Bearer ' + XINCHAO_TOKEN }, timeout: 6000 });
-    if (!resp.ok) return '';
+    if (!resp.ok) { if (trace) trace.err = '心潮回了 HTTP ' + resp.status; return ''; }
     const d = await resp.json();
     const cutoff = Date.now() - 48 * 3600e3;
     const dreams = (d.recentDreams || [])
@@ -383,6 +387,7 @@ async function xinchaoDreams() {
     return dreamCache.text;
   } catch (e) {
     console.error('xinchao dreams skipped:', e.message);
+    if (trace) trace.err = '心潮没连上: ' + e.message;
     return '';
   }
 }
@@ -1840,14 +1845,66 @@ function estTokens(t) {
   const zh = (t.match(/[一-鿿]/g) || []).length;
   return zh + Math.ceil((t.length - zh) / 4);
 }
-// 存进消息里的标记: [tsum]小结[/tsum][think]原思考[/think][tools]本轮用了什么[/tools] 开头。
+// 存进消息里的标记: [tsum]小结[/tsum][think]原思考[/think] 开头,接着是本轮工具调用:
+// 新消息是 [tcalls]JSON明细[/tcalls],旧消息是 [tools]名字 · 名字[/tools]。
 // 拼上下文/反思/朗读时都要剥掉。
 function stripThink(text) {
   return String(text == null ? '' : text)
     .replace(/\[tsum\][\s\S]*?\[\/tsum\]/g, '')
     .replace(/\[think\][\s\S]*?\[\/think\]/g, '')
+    .replace(/\[tcalls\][\s\S]*?\[\/tcalls\]\n?/g, '')
     .replace(/\[tools\][\s\S]*?\[\/tools\]\n?/g, '')
     .replace(/^\n/, '');
+}
+
+// ── 本轮工具调用明细 ──
+// 每条: { k: 工具键, n: 名字, st: 'ok'|'empty'|'queued'|'fail', q?: 查了什么, r?: 拿回了什么, note?: 补充 }
+// 只记真的尝试过的(没配置、被她在工具箱里关掉的不记)。
+const TOOL_CALL_TEXT_MAX = 1500;
+function clipCallText(t) {
+  t = String(t == null ? '' : t).trim();
+  return t.length > TOOL_CALL_TEXT_MAX ? t.slice(0, TOOL_CALL_TEXT_MAX) + '…' : t;
+}
+function buildToolCalls(x) {
+  const calls = [];
+  const ombreOn = !!(OMBRE_URL && OMBRE_PASSWORD);
+  const xinchaoOn = !!(XINCHAO_URL && XINCHAO_TOKEN);
+  const fromTrace = (k, n, text, t, extra) => {
+    const c = { k, n, st: text ? 'ok' : (t && t.err ? 'fail' : 'empty'), ...extra };
+    if (text) c.r = clipCallText(text);
+    if (t && t.err) c.note = String(t.err).slice(0, 200);
+    else if (t && t.cached) c.note = '用的是几分钟内刚拿过的结果';
+    return calls.push(c);
+  };
+  // 存记忆放最前: 她最关心"到底写进去没有"
+  for (const h of x.holdResults || []) {
+    calls.push({
+      k: 'hold', n: '存记忆',
+      st: h.r === 'saved' ? 'ok' : h.r === 'queued' ? 'queued' : 'fail',
+      r: clipCallText(h.content + (h.meaning ? '\n为什么记得: ' + h.meaning : '')),
+      note: h.r === 'saved' ? '已写入记忆库'
+        : h.r === 'queued' ? '记忆库暂时不在,先暂存,回来自动补写'
+        : '没写成,记忆库不在线,暂存也失败了'
+    });
+  }
+  if (x.hadImage) {
+    const seen = (String(x.storedMessage || '').match(/\[seen\]([\s\S]*?)\[\/seen\]/) || [])[1];
+    calls.push(seen ? { k: 'vision', n: '识图', st: 'ok', r: clipCallText(seen) }
+      : { k: 'vision', n: '识图', st: 'fail', note: '这张图没看清' });
+  }
+  if (ombreOn && !x.toolsOff.has('recall') && x.modelMessage)
+    fromTrace('recall', '记忆河', x.ombreMemText, x.tr.recall, { q: clipCallText(String(x.modelMessage).slice(0, 200)) });
+  if (ombreOn && !x.toolsOff.has('surface'))
+    fromTrace('surface', '自然浮现', x.surfacedText, x.tr.surface);
+  if (xinchaoOn && !x.toolsOff.has('mood')) {
+    fromTrace('mood', '心潮', x.moodText, x.tr.mood);
+    fromTrace('dreams', '梦境', x.dreamsText, x.tr.dreams);
+  }
+  return calls;
+}
+// 打包成 [tcalls]JSON[/tcalls]。JSON 里万一出现收尾暗号,用 \/ 转义("\/"是合法的 JSON 转义)
+function packToolCalls(calls) {
+  return '[tcalls]' + JSON.stringify(calls).replace(/\[\/tcalls\]/g, '[\\/tcalls]') + '[/tcalls]';
 }
 
 // 她发的图片存成 [img]dataURL[/img][seen]识图描述[/seen]。
@@ -2024,13 +2081,15 @@ app.post('/api/chat', async (req, res) => {
 
     // 3. 加载记忆 (Supabase 摘要 + 相关检索 + 自然浮现 + 此刻心绪,四路并行)
     xinchaoTouch(message); // 她出现了,他的心知道 —— 连这句是哪种互动一起告诉他(不等结果)
+    // 每路一个 trace: 失败原因/是否用了缓存,回头写进本轮的工具调用明细
+    const tr = { recall: {}, surface: {}, mood: {}, dreams: {} };
     const [{ data: memories }, ombreMemText, surfacedText, moodText, dreamsText, anchorText] = await Promise.all([
       supabase.from('memories')
         .select('*').order('created_at', { ascending: false }).limit(5),
-      toolsOff.has('recall') ? '' : ombreRecall(modelMessage),
-      toolsOff.has('surface') ? '' : ombreSurface(),
-      toolsOff.has('mood') ? '' : xinchaoMood(),
-      toolsOff.has('mood') ? '' : xinchaoDreams(),
+      toolsOff.has('recall') ? '' : ombreRecall(modelMessage, 5, tr.recall),
+      toolsOff.has('surface') ? '' : ombreSurface(tr.surface),
+      toolsOff.has('mood') ? '' : xinchaoMood(tr.mood),
+      toolsOff.has('mood') ? '' : xinchaoDreams(tr.dreams),
       ombreAnchors() // 锚是身份不是工具,不受开关影响
     ]);
     const memoryText = (memories || []).map(m => m.content).join('\n');
@@ -2217,33 +2276,27 @@ app.post('/api/chat', async (req, res) => {
       } catch (e) { console.error('hold backstop skipped:', e.message); }
     }
 
-    let heldOk = 0, heldQueued = 0, heldLost = 0;
+    const holdResults = [];
     if (modelHoldItems.length && !toolsOff.has('hold')) {
       const today2 = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
       for (const it of modelHoldItems.slice(0, 3)) {
         const r = await holdOrQueue(it.content, today2 + ' 她在bunny的家里让我记下的', it.meaning);
-        if (r === 'saved') heldOk++;
-        else if (r === 'queued') heldQueued++;
-        else heldLost++;
+        holdResults.push({ ...it, r });
       }
     }
 
-    // 本轮真实用到的工具,给界面一行小标记(尤其记忆有没有写进去,一眼可见)
-    const used = [];
-    if (heldOk) used.push('记忆:已写入 ' + heldOk + ' 条');
-    if (heldQueued) used.push('记忆:暂存 ' + heldQueued + ' 条,记忆库回来自动补写');
-    if (heldLost) used.push('记忆:没写成,记忆库不在线');
-    if (ombreMemText) used.push('记忆河');
-    if (surfacedText) used.push('自然浮现');
-    if (moodText) used.push('心潮');
-    if (sawImage) used.push('识图');
-    if (dreamsText) used.push('梦境');
+    // 本轮的工具调用明细: 每次调用记下 名字/结果状态/查了什么/拿回了什么,
+    // 界面上折叠成一行,点开才看细节(尤其记忆有没有写进去,一眼可见)。
+    const calls = buildToolCalls({
+      toolsOff, modelMessage, storedMessage, hadImage: !!imgMatch, tr, holdResults,
+      ombreMemText, surfacedText, moodText, dreamsText
+    });
 
     const reply = (reasoning
       ? (thinkSum ? '[tsum]' + thinkSum + '[/tsum]' : '') + '[think]' + reasoning.slice(0, 3000) + '[/think]'
       : '')
-      + (used.length ? '[tools]' + used.join(' · ') + '[/tools]' : '')
-      + (reasoning || used.length ? '\n' : '')
+      + (calls.length ? packToolCalls(calls) : '')
+      + (reasoning || calls.length ? '\n' : '')
       + rawContent;
 
     // 7. 存入 AI 回复,并把会话顶到列表最前;顺手看看要不要给这间屋子起名

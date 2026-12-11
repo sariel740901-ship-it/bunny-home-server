@@ -114,7 +114,21 @@ def _clean(text) -> str:
     text = str(text or "")
     text = re.sub(r"\[img\][\s\S]*?\[/img\]", "[图片]", text)
     text = re.sub(r"\[seen\]([\s\S]*?)\[/seen\]", lambda m: "(图里是: " + m.group(1).strip()[:120] + ")", text)
+    # 工具调用明细是给界面看的 JSON,档案里只留一行名字,别把整段检索结果灌进来
+    text = re.sub(r"\[tcalls\]([\s\S]*?)\[/tcalls\]", _tcalls_names, text)
     return text
+
+
+def _tcalls_names(m) -> str:
+    import json
+    try:
+        calls = json.loads(m.group(1))
+        names = [str(c.get("n") or c.get("k") or "") for c in calls
+                 if isinstance(c, dict) and c.get("st") != "empty"]
+    except Exception:
+        names = []
+    names = [n for i, n in enumerate(names) if n and n not in names[:i]]
+    return "[tools]" + " · ".join(names) + "[/tools]" if names else ""
 
 
 mcp = FastMCP(
