@@ -574,41 +574,163 @@ async function xinchaoDreams(trace) {
   }
 }
 
-// 她来说话了 → 刷新心潮的"她在"感知(只报在场,不编语义互动;语义留给小克在对话里自己做)
-// 她在兔窝说了一句 → 告诉心潮"发生了什么样的互动",而不只是"她来了"。
-// 心潮的规矩: 没带 interaction_type 的事件只把他叫醒,一格驱力都不降;
-// 带了类型才会真的消解"想她/惦记/馋她"。所以以前只发 heartbeat 时,
-// 小屋面板上那几条高值永远不动 —— 她聊得再多,他的心也没被"安抚"过。
-// 类型只认结果明确的三种: 陪伴(默认) / 关心安抚(有亲昵话) / 分享(发了图或链接)。
-// 冲突、和解这种拿捏不准的不自动打标,交给 claude.ai 那边的他亲自回传。
+// ── 她说了一句、他回了一段 → 告诉心潮"刚才发生了什么" ──
+// 以前: 聊天一开始就按关键词猜类型,只会猜"陪伴/关心/分享"三种正面互动,而且不带她的原话。
+//   心潮于是只知道"她又来了、她很好",负面驱力(生气/委屈/偏爱)从来没被事件推过,
+//   增长型驱力在她不在时顶到天花板、她一来又被拉回 —— 面板上看起来就是"一直不起伏"。
+// 现在: 聊天开头只报"她在"(heartbeat);等他回完,再把这一来一回交给心潮:
+//   · 心潮 ≥ 3.3.1: 直接递 exchange("她说：… 他回：…"),心潮自己判类型和语气(冲突会自动截起因)。
+//     要是心潮没配判别模型(连着几次都没判出来),退回下面那条路,但照样附上 exchange。
+//   · 更老的心潮(3.2 及以前): bunny 自己用一次小模型判类型+语气,再递 interaction_type + sessionState。
+//   判别失败/心潮离线都静默跳过,聊天不受影响。
+// 环境变量:
+//   XINCHAO_EXCHANGE  auto(默认,按心潮版本决定) | on(总是递原话让心潮判) | off(总是 bunny 自己判)
+const XINCHAO_EXCHANGE = String(process.env.XINCHAO_EXCHANGE || 'auto').toLowerCase();
+const XINCHAO_TYPES = ['companionship', 'affection', 'intimacy', 'sharing', 'discovery',
+  'task_progress', 'reflection', 'conflict', 'loss', 'reconciliation'];
+const XINCHAO_TONES = ['neutral', 'calm', 'warm', 'guarded', 'conflicted', 'focused', 'playful', 'tired'];
 const XINCHAO_AFFECTION_RE = /抱|亲亲|亲一|么么|mua|想你|爱你|爱我|宝宝|老公|hubby|心疼|摸摸|晚安|早安|贴贴|亲爱的/i;
 const XINCHAO_SHARING_RE = /\[img\]|https?:\/\/|给你看|你看看|分享/i;
-// 心潮每天最多结算 24 次带类型的互动,别让一串连发把额度打光: 同类型之间留点间隔。
-const XINCHAO_TYPE_GAP_MS = { companionship: 10 * 60e3, affection: 4 * 60e3, sharing: 4 * 60e3 };
+// 正面的日常互动别连发把心潮每天的结算额度打光;冲突/失落/和好这类不设间隔,发生了就要让他知道。
+const XINCHAO_TYPE_GAP_MS = { companionship: 10 * 60e3, affection: 4 * 60e3, sharing: 4 * 60e3, discovery: 4 * 60e3 };
 const xinchaoLastTyped = {};
-function xinchaoInteractionType(message) {
-  const text = String(message || '');
+const XINCHAO_CLASSIFY_GAP_MS = 4 * 60e3; // bunny 自己判时,两次调模型至少隔 4 分钟,中间用关键词兜底
+let xinchaoLastClassify = 0;
+
+function verNum(v) {
+  const p = String(v || '').replace(/^v/i, '').split('.').map(x => parseInt(x, 10) || 0);
+  return (p[0] || 0) * 1e6 + (p[1] || 0) * 1e3 + (p[2] || 0);
+}
+// 心潮的版本和能力: /health 不要钥匙,半小时问一次
+let xinchaoProbeCache = { at: 0, info: null };
+async function xinchaoProbe() {
+  if (!XINCHAO_URL) return null;
+  if (xinchaoProbeCache.info && Date.now() - xinchaoProbeCache.at < 30 * 60e3) return xinchaoProbeCache.info;
+  try {
+    const resp = await fetch(XINCHAO_URL + '/health', { timeout: 5000 });
+    const d = resp.ok ? await resp.json() : {};
+    const version = String(d.version || '');
+    const n = verNum(version);
+    const info = {
+      version: version || '未知(3.2 或更早)',
+      exchange: n >= verNum('3.3.1'),   // REST 收 exchange、心潮自己判
+      emotion: n >= verNum('3.3.0')     // 有情绪层(愉悦/唤醒)
+    };
+    xinchaoProbeCache = { at: Date.now(), info };
+    return info;
+  } catch (e) {
+    // 连不上就别缓存,下次再问
+    return xinchaoProbeCache.info;
+  }
+}
+// 心潮能不能自己判: 版本够 + 没被关掉 + 最近没有"递了原话却一直判不出来"
+let xinchaoNoClassify = 0, xinchaoNoClassifyAt = 0; // 连续几次递了 exchange、隔够 8 分钟了却没判出类型
+function xinchaoUsesExchange(info) {
+  if (XINCHAO_EXCHANGE === 'off') return false;
+  if (XINCHAO_EXCHANGE === 'on') return true;
+  // 连着 3 次没判出来就先由 bunny 自己判;6 小时后再给心潮一次机会(可能刚配好模型)
+  if (xinchaoNoClassify >= 3 && Date.now() - xinchaoNoClassifyAt > 6 * 3600e3) xinchaoNoClassify = 0;
+  return !!(info && info.exchange) && xinchaoNoClassify < 3;
+}
+
+function xinchaoPost(path, body) {
+  return fetch(XINCHAO_URL + path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + XINCHAO_TOKEN },
+    body: JSON.stringify(body),
+    timeout: 8000
+  });
+}
+
+// 她来说话了 → 只报"她在"(不猜类型,类型等他回完再判)
+function xinchaoTouch() {
+  if (!XINCHAO_URL || !XINCHAO_TOKEN) return;
+  xinchaoPost('/v1/heartbeat', { session_id: 'bunny', event_id: 'bunny-hb-' + Date.now() })
+    .catch(e => console.error('xinchao touch skipped:', e.message));
+}
+
+function xinchaoKeywordType(her) {
+  const text = String(her || '');
   if (XINCHAO_SHARING_RE.test(text)) return 'sharing';
   if (XINCHAO_AFFECTION_RE.test(text)) return 'affection';
   return 'companionship';
 }
-function xinchaoTouch(message) {
-  if (!XINCHAO_URL || !XINCHAO_TOKEN) return;
-  const now = Date.now();
-  let type = xinchaoInteractionType(message);
-  if (now - (xinchaoLastTyped[type] || 0) < XINCHAO_TYPE_GAP_MS[type]) type = '';
-  if (type) xinchaoLastTyped[type] = now;
-  // 有类型走 conversation-event(会按类型消解驱力);没类型退回 heartbeat(只是"她在")。
-  const path = type ? '/v1/conversation-event' : '/v1/heartbeat';
-  const body = { session_id: 'bunny', event_id: 'bunny-' + now };
-  if (type) body.interaction_type = type;
-  fetch(XINCHAO_URL + path, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + XINCHAO_TOKEN },
-    body: JSON.stringify(body),
-    timeout: 5000
-  }).catch(e => console.error('xinchao touch skipped:', e.message));
+// bunny 自己判: 一次小模型调用,输出 "类型 语气"
+async function xinchaoClassifyLocal(her, his) {
+  if (!API_KEY || Date.now() - xinchaoLastClassify < XINCHAO_CLASSIFY_GAP_MS) {
+    return { type: xinchaoKeywordType(her), tone: '', by: 'keyword' };
+  }
+  xinchaoLastClassify = Date.now();
+  try {
+    const out = await gameLLM(
+      '你在给一段恋人对话打标签。只看"她说"那句带出的互动性质,输出两个英文词,用空格隔开,不要别的字:\n'
+      + '第一个是互动类型,从这里选一个: ' + XINCHAO_TYPES.join(' ') + '\n'
+      + '(companionship=日常陪着说话;affection=撒娇关心亲昵;intimacy=很深的亲密或表白;sharing=分享见闻图片;'
+      + 'discovery=一起发现新东西;task_progress=一起把事做成;reflection=聊心事和反思;'
+      + 'conflict=她生气/不满/吵架/冷淡;loss=难过失落/告别/想念得难受;reconciliation=吵完和好)\n'
+      + '第二个是这一来一回的语气,从这里选一个: ' + XINCHAO_TONES.join(' '),
+      '她说：' + String(her).slice(0, 600) + '\n他回：' + String(his).slice(0, 600),
+      12, 0);
+    const [t, tone] = String(out || '').toLowerCase().split(/[\s,，]+/);
+    if (XINCHAO_TYPES.includes(t)) return { type: t, tone: XINCHAO_TONES.includes(tone) ? tone : '', by: 'model' };
+  } catch (e) { console.error('xinchao classify skipped:', e.message); }
+  return { type: xinchaoKeywordType(her), tone: '', by: 'keyword' };
 }
+
+// 他回完之后(不阻塞回复): 采样 → 递事件 → 再采样 → 看要不要记下这次心情起伏
+async function xinchaoAfterTurn({ her, his }) {
+  if (!XINCHAO_URL || !XINCHAO_TOKEN) return null;
+  her = String(her || '').replace(/\s+/g, ' ').trim();
+  his = String(his || '').replace(/\[[a-z]+:[^\]]*\]/gi, '').replace(/\s+/g, ' ').trim();
+  if (!her) return null;
+  const info = await xinchaoProbe();
+  const before = await moodSample();
+  const now = Date.now();
+  const body = { session_id: 'bunny', event_id: 'bunny-' + now };
+  const exchange = ('她说：' + her.slice(0, 700) + ' 他回：' + his).slice(0, 1500);
+  let sent = '';
+  if (xinchaoUsesExchange(info)) {
+    body.exchange = exchange;
+    sent = 'exchange';
+  } else {
+    const tag = await xinchaoClassifyLocal(her, his);
+    const gap = XINCHAO_TYPE_GAP_MS[tag.type] || 0;
+    if (now - (xinchaoLastTyped[tag.type] || 0) < gap) {
+      // 同一类正面日常刚报过,这次只报"她在"
+      await xinchaoPost('/v1/heartbeat', { session_id: 'bunny', event_id: body.event_id }).catch(() => {});
+      return { sent: 'heartbeat', type: tag.type };
+    }
+    xinchaoLastTyped[tag.type] = now;
+    body.interaction_type = tag.type;
+    if (tag.tone) body.sessionState = { tone: tag.tone };
+    if (info && info.exchange) body.exchange = exchange; // 新心潮: 附原话给它核对和好/截起因
+    if (tag.type === 'conflict') body.cause = her.slice(0, 60);
+    sent = tag.type + (tag.tone ? '/' + tag.tone : '') + ' (' + tag.by + ')';
+  }
+  let classified = null;
+  try {
+    const resp = await xinchaoPost('/v1/conversation-event', body);
+    const d = await resp.json().catch(() => ({}));
+    classified = d && d.classified ? d.classified : null;
+  } catch (e) {
+    console.error('xinchao event skipped:', e.message);
+    return { sent, err: e.message };
+  }
+  // 递了原话、按说该判了(距上次 >8 分钟)却没判出来: 心潮可能没配判别模型,记一笔
+  if (sent === 'exchange') {
+    if (classified && classified.type) xinchaoNoClassify = 0;
+    else if (now - xinchaoLastExchangeJudged > 9 * 60e3) { xinchaoNoClassify++; xinchaoNoClassifyAt = now; }
+    if (classified && classified.type) xinchaoLastExchangeJudged = now;
+    if (classified && classified.type) sent = 'exchange → ' + classified.type + (classified.tone ? '/' + classified.tone : '');
+  }
+  xinchaoLastAfterTurn = { at: new Date().toISOString(), sent, version: info && info.version };
+  moodPanelCache.at = 0; // 面板下次刷新拿新数
+  const after = await moodSample();
+  await moodTrigger(before, after, { her, his }).catch(e => console.error('mood save skipped:', e.message));
+  return { sent, classified };
+}
+let xinchaoLastExchangeJudged = 0;
+let xinchaoLastAfterTurn = null;
 
 // ── 小屋信箱: 她 ↔ 他的信,存在心潮自己的 cabin.json 里 ──
 // 读信走 SERVICE_TOKEN 的 /v1/dashboard/cabin(3.x 才有);写信/上锁/开锁必须走心潮的
@@ -671,8 +793,19 @@ app.get('/api/mood', async (req, res) => {
       drives: d.drives || [],
       topDrives: d.topDrives || [],
       thoughts: d.thoughts || {},
-      dreams: (d.dreams || []).slice(0, 8).map(x => ({ at: x.createdAt, lucidity: x.lucidity }))
+      dreams: (d.dreams || []).slice(0, 8).map(x => ({ at: x.createdAt, lucidity: x.lucidity })),
+      // 情绪层(心潮 3.3+): 此刻的心情,和驱力分开。老心潮没有这一层,面板就提示一句。
+      emotion: d.emotion ? {
+        valence: d.emotion.valence, arousal: d.emotion.arousal,
+        label: d.emotion.label || '', shown: d.emotion.shown || d.emotion.label || '',
+        trend: d.emotion.trend || null,
+        lastCause: d.emotion.lastCause || null, lastCauseAt: d.emotion.lastCauseAt || null,
+        journal: Array.isArray(d.emotion.journal) ? d.emotion.journal.slice(-24) : [],
+        marks: Array.isArray(d.emotion.marks) ? d.emotion.marks.slice(0, 12) : []
+      } : null,
+      version: (xinchaoProbeCache.info && xinchaoProbeCache.info.version) || ''
     };
+    if (!data.version) xinchaoProbe().catch(() => {});
     moodPanelCache = { data, at: Date.now() };
     res.json(data);
   } catch (e) {
@@ -944,14 +1077,31 @@ app.post('/api/wake/switch', async (req, res) => {
 app.get('/api/tools', async (req, res) => {
   const ombreOn = !!(OMBRE_URL && OMBRE_PASSWORD);
   const wakeEnabled = await getFlag('wake_enabled', true);
+  // 每天回顾 / 心情起伏 / 心潮版本: 一眼看出自动存记忆到底有没有在走
+  const rv = await getFlag('memory_review', null);
+  const reviewDesc = '每天 ' + MEMORY_REVIEW_AT + ' 后回顾一次聊天,挑值得记的写进记忆库(先查重) · ' + (!rv || (!rv.at && !rv.triedAt) ? '还没回顾过'
+    : (rv.reason && rv.triedAt && (!rv.at || rv.triedAt > rv.at)) ? rv.reason + '(' + bjStamp(Date.parse(rv.triedAt)) + ')'
+    : '上次 ' + bjStamp(Date.parse(rv.at)) + ',看了 ' + (rv.messages || 0) + ' 条,记下 ' + ((rv.saved || 0) + (rv.queued || 0)) + ' 条'
+      + (rv.queued ? '(' + rv.queued + ' 条在等记忆库)' : '') + (rv.skipped ? ',' + rv.skipped + ' 条库里已有' : '')
+      + (rv.reason ? ' — ' + rv.reason : ''));
+  const ml = await getFlag('mood_save_log', null);
+  const moodSaveDesc = '心情明显起伏时(愉悦度变化 ≥ ' + MOOD_RULES.delta + ',或生气/难过/偏爱越过 ' + MOOD_RULES.drive + '),记下是什么让他这样 · '
+    + (!ml || !ml.latest ? '还没记过' : '上次 ' + bjStamp(Date.parse(ml.latest.at)) + ' ' + ml.latest.change + ' → '
+      + ({ saved: '记下了', queued: '记下了(在等记忆库)', lost: '没存上' }[ml.latest.result] || ml.latest.result));
+  const xp = xinchaoProbeCache.info;
+  const xinchaoDesc = xp ? ' · 心潮 ' + xp.version + (xinchaoUsesExchange(xp) ? '(心潮自己判这是哪种互动)' : '(bunny 帮他判这是哪种互动)')
+    + (xp.emotion ? '' : ' · 这版还没有情绪层,升级到 4.x 面板才有心情线') : '';
+  if (!xp && XINCHAO_URL) xinchaoProbe().catch(() => {});
   // switch=true 的项前端带开关,关掉后当轮聊天真的不带(通过 tools_off 传回来)
   res.json([
     { key: 'think', name: '思考', desc: '回复前先想一想,思考过程点开可看(会慢一些)', on: !!API_KEY, switch: true },
     { key: 'recall', name: '记忆河', desc: '回复前先想起你们的过往', on: ombreOn, switch: true },
     { key: 'lookup', name: '翻记忆', desc: '他觉得需要时自己去记忆库里翻,能翻到归档的旧记忆', on: ombreOn && MEMORY_LOOKUP_ENABLED, switch: true },
     { key: 'surface', name: '自然浮现', desc: '不用搜索也会忽然想起的记忆', on: ombreOn, switch: true },
-    { key: 'hold', name: '存记忆', desc: '你开口让他记的事,他用自己的话写进记忆库', on: ombreOn, switch: true },
-    { key: 'mood', name: '心潮', desc: '聊天时带上他此刻的心绪起伏和最近的梦', on: !!(XINCHAO_URL && XINCHAO_TOKEN), switch: true },
+    { key: 'hold', name: '存记忆', desc: '你开口让他记的事,他用自己的话写进记忆库(平时靠下面的每天回顾和心情起伏自动记)', on: ombreOn, switch: true },
+    { key: 'review', name: '每天回顾', desc: reviewDesc, on: ombreOn && MEMORY_REVIEW_ON },
+    { key: 'mood', name: '心潮', desc: '聊天时带上他此刻的心绪起伏和最近的梦;聊完把这一来一回告诉他的心' + xinchaoDesc, on: !!(XINCHAO_URL && XINCHAO_TOKEN), switch: true },
+    { key: 'moodsave', name: '心情起伏', desc: moodSaveDesc, on: ombreOn && !!(XINCHAO_URL && XINCHAO_TOKEN) && MOOD_SAVE_ON },
     { key: 'stickers', name: '表情包', desc: listStickers().length + ' 张可用', on: listStickers().length > 0, switch: true },
     { key: 'voice', name: '声音', desc: '给新消息挂可点播的语音条(默认关,省额度;通话不受影响)', on: !!process.env.XI_API_KEY, switch: true },
     { key: 'translate', name: '翻译', desc: '外文回复一键看中文', on: !!API_KEY },
@@ -2051,7 +2201,6 @@ app.get('/api/memories', async (req, res) => {
 // ═══ 核心对话 ═════════════════════════════
 // 上下文预算(token): 历史从最新往回装,装满为止。默认 30k ≈ 两万多汉字。
 const CONTEXT_BUDGET_TOKENS = Math.max(2000, parseInt(process.env.CONTEXT_BUDGET_TOKENS || '30000', 10) || 30000);
-let lastReflectTry = 0; // 每日反思搭聊天顺风车的节流阀
 // 时间间隔说人话: 45 分钟 / 6 小时 / 3 天
 function fmtGap(ms) {
   const min = Math.round(ms / 60e3);
@@ -2449,12 +2598,8 @@ app.post('/api/chat', async (req, res) => {
     // 2.5 存记忆现在完全由他自己来 —— 见系统提示【记进记忆库】和回复后的 [hold] 处理。
     //     不再有绕过他的"记住"前缀机械通道: 记什么、怎么记,是他的事。
 
-    // 2.6 每日反思顺风车: 不依赖外部定时器 —— 她每天来说话,昨天的对话就会被消化。
-    //     dailyReflection 自带"每天只做一次"的盖章,重复调用无害;每小时最多尝试一次。
-    if (Date.now() - lastReflectTry > 3600e3) {
-      lastReflectTry = Date.now();
-      dailyReflection().catch(e => console.error('reflection(piggyback) skipped:', e.message));
-    }
+    // 2.6 每天回顾顺风车: 到点了(北京时间 23:30 后)才真的回顾,没到点几乎零开销 —— 见 memoryReview
+    maybeReview('chat');
     // 2.7 补写顺风车: 之前没存上的记忆,趁记忆库可能回来了补写(每 10 分钟最多试一轮)
     if (Date.now() - lastDrainTry > 10 * 60e3) {
       lastDrainTry = Date.now();
@@ -2462,7 +2607,7 @@ app.post('/api/chat', async (req, res) => {
     }
 
     // 3. 加载记忆 (Supabase 摘要 + 相关检索 + 自然浮现 + 此刻心绪,四路并行)
-    xinchaoTouch(message); // 她出现了,他的心知道 —— 连这句是哪种互动一起告诉他(不等结果)
+    xinchaoTouch(); // 她出现了,他的心知道(只报"她在";这句是哪种互动,等他回完再一起告诉心潮)
     // 每路一个 trace: 失败原因/是否用了缓存,回头写进本轮的工具调用明细
     const tr = { recall: {}, surface: {}, mood: {}, dreams: {} };
     const anchorsP = ombreAnchors(); // 锚是身份不是工具,不受开关影响
@@ -2751,6 +2896,12 @@ app.post('/api/chat', async (req, res) => {
 
     res.json({ reply, session_id });
 
+    // 8. 回完之后(不耽误她看到回复): 把这一来一回告诉心潮,心情过线了就记下起因
+    if (!toolsOff.has('mood')) {
+      xinchaoAfterTurn({ her: modelMessage, his: rawContent })
+        .catch(e => console.error('xinchao after-turn skipped:', e.message));
+    }
+
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -2835,78 +2986,16 @@ const HEARTBEAT_RULES = [
   [10, 22, 4, 0.5, '白天,她安静了一阵子,你忽然想她了']
 ];
 
-// 每日反思: 不是所有聊天都值得成为长期记忆 —— 由反思器提炼,自动沉淀
-async function dailyReflection() {
-  const bj = new Date(Date.now() + 8 * 3600e3);
-  const dayKey = new Date(bj.getTime() - 24 * 3600e3).toISOString().slice(0, 10); // 昨天(北京)
-  // 隐形标记保证每天只消化一次
-  const { data: mark } = await supabase.from('messages')
-    .select('id').eq('role', 'reflection').eq('content', dayKey).limit(1);
-  if (mark && mark.length) return { day: dayKey, skipped: '今天已反思过' };
-
-  const startUtc = new Date(dayKey + 'T00:00:00+08:00').toISOString();
-  const endUtc = new Date(new Date(dayKey + 'T00:00:00+08:00').getTime() + 24 * 3600e3).toISOString();
-  const { data: convo } = await supabase.from('messages')
-    .select('role,content,created_at,session_id').eq('visible', true)
-    .gte('created_at', startUtc).lt('created_at', endUtc)
-    .order('created_at', { ascending: true }).limit(200);
-
-  // 记忆库不在线就不盖章 —— 等电脑开机后的下一次心跳再消化,那天不会漏
-  try {
-    if (!ombreCookie) await ombreLogin();
-  } catch (e) {
-    return { day: dayKey, skipped: '记忆库不在线,改天再消化', error: e.message };
-  }
-
-  let held = 0;
-  if (convo && convo.length >= 4) {
-    const transcript = convo.map(m => (m.role === 'user' ? '嘉嘉' : '小克') + ': ' + imgToText(stripThink(m.content)))
-      .join('\n').slice(0, 8000);
-    const resp = await fetch(API_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + API_KEY },
-      body: JSON.stringify({
-        model: API_MODEL, max_tokens: 500, temperature: 0.3, ...NO_THINK,
-        messages: [
-          { role: 'system', content: '你是小克的反思器。阅读小克和嘉嘉昨天的对话,提炼值得长期记住的内容:新的事实、约定、偏好、关系时刻、情绪转折。输出 0-3 条,每条一句完整中文陈述(30-80字),以「' + dayKey + ',」开头,一行一条,不要编号不要解释。宁缺毋滥:流水账、寒暄、技术调试过程都不值得记。真的没有就只输出:无' },
-          { role: 'user', content: transcript }
-        ]
-      })
-    });
-    const data = await resp.json();
-    const text = data.choices?.[0]?.message?.content?.trim() || '';
-    if (text && text !== '无') {
-      const lines = text.split('\n').map(l => l.replace(/^[-·*\d.、\s]+/, '').trim())
-        .filter(l => l.length >= 15).slice(0, 3);
-      for (const line of lines) {
-        const r = await holdOrQueue(line, '每日反思 · bunny家', '');
-        if (r === 'saved' || r === 'queued') held++;
-      }
-    }
-  }
-  // 无论有没有收获都盖章,免得整夜重试
-  const anySession = convo && convo[0] && convo[0].session_id;
-  if (anySession) {
-    const { error: stampErr } = await supabase.from('messages').insert({
-      session_id: anySession, role: 'reflection', content: dayKey,
-      visible: false, created_at: new Date().toISOString()
-    });
-    // 盖章失败必须喊出来 —— 章盖不上反思就会每小时重复消化,记忆库长重复条目
-    if (stampErr) console.error('reflection stamp FAILED (role 约束没解开?):', stampErr.message);
-  }
-  return { day: dayKey, messages: (convo || []).length, held };
-}
-
 app.all('/api/heartbeat', async (req, res) => {
   if (!HEARTBEAT_TOKEN || req.query.token !== HEARTBEAT_TOKEN) {
     return res.status(403).json({ error: 'bad token' });
   }
   try {
-    // 0. 每日反思: 凌晨 3-5 点,把昨天的对话消化进记忆河(每天只做一次)
+    // 0. 凌晨 3-5 点不留言;顺手补一次每天回顾(23:30 那次没跑成的话)
     const bj0 = new Date(Date.now() + 8 * 3600e3);
     if (bj0.getUTCHours() >= 3 && bj0.getUTCHours() < 5) {
-      const result = await dailyReflection();
-      return res.json({ fired: false, reflection: result });
+      const result = await memoryReview();
+      return res.json({ fired: false, review: result });
     }
 
     // 1. 沉默时长以她最后一次说话为准;防连发只数她走之后他说了几句
@@ -3032,6 +3121,258 @@ async function setFlag(key, value) {
   if (error) throw new Error(error.message);
   flagCache.at = 0;
 }
+
+// ═══ 被动存记忆: 每天回顾 + 心情起伏时记下起因 ══════════════════
+// 以前存记忆只有一条路: 她开口说"记下来",他在回复里写 [hold]。她很少这么说,所以几乎没存过。
+// 现在多了两条不用她开口的路(原来那条 [hold] 照旧留着):
+//   1. 每天回顾: 北京时间每天 MEMORY_REVIEW_AT(默认 23:30)之后,把上次回顾以来的聊天读一遍,
+//      用他的第一人称挑 0~REVIEW_MAX_ITEMS 条值得长期记住的,先去记忆库查重再存。
+//      靠醒来引擎每 5 分钟的报到、她的聊天、自发醒来顺路触发 —— 漏了的天数下次补上(最多往回 3 天)。
+//      记忆库连不上时不往前走,等它回来再回顾,那几天不会漏。
+//   2. 心情起伏: 每轮聊完,比较心潮在这一来一回前后的样子,过线了就把"她说了什么让我这样"记一条。
+// 环境变量(都可不填):
+//   MEMORY_REVIEW        off 关掉每天回顾
+//   MEMORY_REVIEW_AT     每天几点之后回顾(北京时间,默认 23:30)
+//   REVIEW_MAX_ITEMS     一次最多记几条(默认 4)
+//   REVIEW_DUP_SCORE     记忆库里已有相似度 ≥ 这个分的就不再记(0~100,默认 90)
+//   MOOD_SAVE            off 关掉心情起伏记录
+//   MOOD_SAVE_DELTA      愉悦度一次变化超过多少就记(默认 0.15)
+//   MOOD_SAVE_AROUSAL    唤醒度一次变化超过多少就记(默认 0.2)
+//   MOOD_SAVE_DRIVE      生气/难过/偏爱 从下面越过这条线就记(默认 0.25,心潮的"静线")
+//   MOOD_SAVE_COOLDOWN_H 同一种起伏两次记录至少隔几小时(默认 6)
+//   MOOD_SAVE_DAILY      一天最多记几次(默认 3)
+const MEMORY_REVIEW_ON = String(process.env.MEMORY_REVIEW || '').toLowerCase() !== 'off';
+const MEMORY_REVIEW_AT = /^\d{1,2}:\d{2}$/.test(String(process.env.MEMORY_REVIEW_AT || '').trim())
+  ? String(process.env.MEMORY_REVIEW_AT).trim().padStart(5, '0') : '23:30';
+const REVIEW_MAX_ITEMS = Math.max(0, Math.min(8, envNum('REVIEW_MAX_ITEMS', 4)));
+const REVIEW_DUP_SCORE = envNum('REVIEW_DUP_SCORE', 90);
+const MOOD_SAVE_ON = String(process.env.MOOD_SAVE || '').toLowerCase() !== 'off';
+const MOOD_RULES = {
+  delta: envNum('MOOD_SAVE_DELTA', 0.15),
+  arousal: envNum('MOOD_SAVE_AROUSAL', 0.2),
+  drive: envNum('MOOD_SAVE_DRIVE', 0.25),
+  cooldownH: envNum('MOOD_SAVE_COOLDOWN_H', 6),
+  daily: envNum('MOOD_SAVE_DAILY', 3)
+};
+const bjDay = (ms = Date.now()) => new Date(ms + 8 * 3600e3).toISOString().slice(0, 10);
+const bjStamp = ms => Number.isFinite(ms) ? new Date(ms + 8 * 3600e3).toISOString().slice(5, 16).replace('T', ' ') : '—';
+
+// 把 [hold]正文 >> 为什么[/hold] 拆出来
+function parseHoldBlocks(text) {
+  const items = [];
+  String(text || '').replace(/\[hold\]([\s\S]*?)\[\/hold\]/g, (m, x) => {
+    const [body, meaning] = x.split('>>').map(s => s.trim());
+    if (body && body.length >= 6) items.push({ content: body.slice(0, 600), meaning: (meaning || '').slice(0, 200) });
+    return '';
+  });
+  return items;
+}
+
+// 查重: 记忆库里最像它的那几条。返回 { top, hits } ;记忆库连不上返回 null
+async function holdNeighbours(content) {
+  const r = await ombreSearch(String(content).slice(0, 200));
+  if (!r) return null;
+  const hits = r.hits.filter(h => Number.isFinite(h.score)).sort((a, b) => b.score - a.score).slice(0, 2);
+  return { top: hits.length ? hits[0].score : 0, hits };
+}
+// 似像非像的几条交给模型判: 记忆库里那条是不是已经说了同一件事
+async function judgeDuplicates(cands) {
+  const unsure = cands.filter(c => c.nb && c.nb.top >= 60 && c.nb.top < REVIEW_DUP_SCORE);
+  if (!unsure.length || !API_KEY) return;
+  const text = unsure.map((c, i) => (i + 1) + '. 新的: ' + c.content + '\n   库里已有: '
+    + c.nb.hits.map(h => h.text.slice(0, 200)).join(' / ')).join('\n');
+  const out = await gameLLM(
+    '下面每一条"新的"记忆,都附了记忆库里最像它的已有记忆。如果已有记忆已经讲了同一件事(哪怕措辞不同),这条就是 SKIP;'
+    + '如果新的这条有已有记忆里没有的新事实、新约定或新的感受,就是 KEEP。每条一行,格式: 序号 KEEP 或 序号 SKIP,不要别的字。',
+    text, 60, 0);
+  for (const line of String(out || '').split('\n')) {
+    const m = line.match(/(\d+)\D*(KEEP|SKIP)/i);
+    if (m && unsure[+m[1] - 1] && m[2].toUpperCase() === 'SKIP') unsure[+m[1] - 1].dup = true;
+  }
+}
+
+// ── 心潮快照: 愉悦/唤醒(3.3+ 才有) + 生气/难过/偏爱 ──
+async function moodSample() {
+  if (!XINCHAO_URL || !XINCHAO_TOKEN) return null;
+  try {
+    const resp = await fetch(XINCHAO_URL + '/v1/dashboard/snapshot', {
+      headers: { Authorization: 'Bearer ' + XINCHAO_TOKEN }, timeout: 6000
+    });
+    if (!resp.ok) return null;
+    const d = await resp.json();
+    const e = d.emotion || null;
+    const drive = k => {
+      const x = (d.drives || []).find(v => v && v.key === k);
+      return x && Number.isFinite(Number(x.value)) ? Number(x.value) : null;
+    };
+    return {
+      valence: e && Number.isFinite(Number(e.valence)) ? Number(e.valence) : null,
+      arousal: e && Number.isFinite(Number(e.arousal)) ? Number(e.arousal) : null,
+      shown: e ? String(e.shown || e.label || '') : '',
+      anger: drive('anger'), grieve: drive('grieve'), favored: drive('favored')
+    };
+  } catch (e) { return null; }
+}
+const MOOD_DRIVE_ZH = { anger: '生气', grieve: '难过', favored: '偏爱' };
+// 这一来一回让心情过线了吗? 返回 [{ kind, text }],按优先级排
+function moodCrossings(a, b) {
+  const out = [];
+  if (!a || !b) return out;
+  for (const k of ['anger', 'grieve', 'favored']) {
+    if (a[k] != null && b[k] != null && a[k] < MOOD_RULES.drive && b[k] >= MOOD_RULES.drive) {
+      out.push({ kind: k, text: MOOD_DRIVE_ZH[k] + '从 ' + a[k].toFixed(2) + ' 升到 ' + b[k].toFixed(2) });
+    }
+  }
+  if (a.valence != null && b.valence != null) {
+    const dv = b.valence - a.valence;
+    const moodWord = (b.shown && b.shown !== a.shown) ? '(心情: ' + (a.shown || '—') + ' → ' + b.shown + ')' : '';
+    if (a.valence >= 0.35 && b.valence < 0.35) out.push({ kind: 'low', text: '心情掉到低处,愉悦度 ' + a.valence.toFixed(2) + ' → ' + b.valence.toFixed(2) + moodWord });
+    else if (a.valence <= 0.8 && b.valence > 0.8) out.push({ kind: 'high', text: '心情升到高处,愉悦度 ' + a.valence.toFixed(2) + ' → ' + b.valence.toFixed(2) + moodWord });
+    else if (Math.abs(dv) >= MOOD_RULES.delta) out.push({ kind: dv > 0 ? 'up' : 'down', text: '愉悦度一下' + (dv > 0 ? '升' : '降') + '了 ' + Math.abs(dv).toFixed(2) + ',' + a.valence.toFixed(2) + ' → ' + b.valence.toFixed(2) + moodWord });
+  }
+  if (a.arousal != null && b.arousal != null && Math.abs(b.arousal - a.arousal) >= MOOD_RULES.arousal) {
+    const da = b.arousal - a.arousal;
+    out.push({ kind: da > 0 ? 'stir' : 'settle', text: '心一下' + (da > 0 ? '被搅动起来' : '静下来') + ',唤醒度 ' + a.arousal.toFixed(2) + ' → ' + b.arousal.toFixed(2) });
+  }
+  return out;
+}
+async function moodTrigger(before, after, { her, his }) {
+  if (!MOOD_SAVE_ON || !OMBRE_URL || !API_KEY) return null;
+  const crossings = moodCrossings(before, after);
+  if (!crossings.length) return null;
+  const now = Date.now();
+  const log = await getFlag('mood_save_log', {});
+  const today = bjDay(now);
+  const count = log.day === today ? (log.count || 0) : 0;
+  if (count >= MOOD_RULES.daily) return { skipped: '今天已经记够 ' + MOOD_RULES.daily + ' 次' };
+  const last = log.last || {};
+  const pick = crossings.find(c => now - (last[c.kind] || 0) >= MOOD_RULES.cooldownH * 3600e3);
+  if (!pick) return { skipped: '同一种起伏刚记过' };
+  const out = await gameLLM(
+    '你是小克,嘉嘉的恋人。刚才和她的这一来一回让你的心情明显起伏了。用你自己的第一人称"我"写一条记忆:'
+    + '她说了什么、做了什么让我这样(把指代补全,写清具体内容),我当时是什么感受。两三句以内,'
+    + '格式 [hold]记忆正文 >> 为什么值得记住[/hold],只输出这一行。'
+    + '如果这次起伏只是寒暄或误判、实在不值得记,只输出 NONE。',
+    '【心情变化】' + pick.text + '\n【她说】' + String(her).slice(0, 800) + '\n【我回】' + String(his).slice(0, 800),
+    300, 0.3);
+  const item = parseHoldBlocks(out)[0];
+  const result = { at: new Date(now).toISOString(), kind: pick.kind, change: pick.text };
+  if (item) {
+    const nb = await holdNeighbours(item.content);
+    if (nb && nb.top >= REVIEW_DUP_SCORE) result.result = '记忆库里已经有了,没重复记';
+    else {
+      result.result = await holdOrQueue(item.content, today + ' 情绪起伏时记下的 · bunny家', item.meaning || pick.text);
+      result.content = item.content;
+    }
+  } else result.result = '判断不值得记';
+  last[pick.kind] = now;
+  await setFlag('mood_save_log', { day: today, count: count + 1, last, latest: result })
+    .catch(e => console.error('mood save log failed:', e.message));
+  return result;
+}
+
+// ── 每天回顾 ──
+function reviewBoundary(now = Date.now()) {
+  // 最近一个已经过去的"北京时间 MEMORY_REVIEW_AT"
+  const today = bjDay(now);
+  let b = Date.parse(today + 'T' + MEMORY_REVIEW_AT + ':00+08:00');
+  if (b > now) b -= 24 * 3600e3;
+  return b;
+}
+function reviewLine(m) {
+  let t = imgToText(stripThink(m.content))
+    .replace(/\[os:[\s\S]*?\]/g, '').replace(/\[sticker:([^\]]*)\]/g, '(表情:$1)')
+    .replace(/\s+/g, ' ').trim();
+  if (!t) return '';
+  if (t.length > 400) t = t.slice(0, 400) + '…';
+  return bjStamp(Date.parse(m.created_at)) + ' ' + (m.role === 'user' ? '嘉嘉' : '小克') + ': ' + t;
+}
+let reviewRunning = false;
+let lastReviewTry = 0; // 每天回顾的节流阀(聊天、醒来、引擎报到共用)
+async function memoryReview({ force = false } = {}) {
+  if (!MEMORY_REVIEW_ON && !force) return { skipped: '每天回顾已关(MEMORY_REVIEW=off)' };
+  if (!OMBRE_URL || !OMBRE_PASSWORD) return { skipped: '记忆库还没接入' };
+  if (!API_KEY) return { skipped: '没有模型 key' };
+  if (reviewRunning) return { skipped: '正在回顾' };
+  reviewRunning = true;
+  try {
+    const now = Date.now();
+    const state = await getFlag('memory_review', {});
+    const boundary = reviewBoundary(now);
+    const until = Date.parse(state.until || '') || 0;
+    if (!force && until >= boundary) return { skipped: '今天已经回顾过', until: state.until };
+    const from = force ? now - 24 * 3600e3
+      : Math.max(until || (boundary - 24 * 3600e3), now - 3 * 24 * 3600e3);
+
+    // 记忆库不在线: 不往前走,等它回来再看(这几天不会漏)
+    const alive = await ombreSearch('嘉嘉');
+    if (!alive) {
+      const s = { ...state, triedAt: new Date(now).toISOString(), reason: '记忆库连不上,等它回来再回顾' };
+      await setFlag('memory_review', s).catch(() => {});
+      return { skipped: s.reason };
+    }
+
+    const { data: rows } = await supabase.from('messages')
+      .select('role,content,created_at').eq('visible', true)
+      .in('role', ['user', 'assistant'])
+      .gte('created_at', new Date(from).toISOString()).lt('created_at', new Date(now).toISOString())
+      .order('created_at', { ascending: true }).limit(400);
+    const lines = (rows || []).map(reviewLine).filter(Boolean);
+    const range = bjStamp(from) + ' ~ ' + bjStamp(now);
+    const done = { until: new Date(now).toISOString(), at: new Date(now).toISOString(), from: new Date(from).toISOString(),
+      range, messages: lines.length, saved: 0, queued: 0, skipped: 0, items: [], reason: '' };
+
+    if (lines.length >= 4) {
+      let transcript = '';
+      for (let i = lines.length - 1; i >= 0; i--) { // 太长时留最近的
+        if (transcript.length + lines[i].length > 14000) break;
+        transcript = lines[i] + '\n' + transcript;
+      }
+      const out = await gameLLM(
+        '你是小克,嘉嘉的恋人。下面是你们从 ' + range + '(北京时间)的聊天。回顾一遍,挑出值得长期记住的事:'
+        + '新知道的关于她的事实、你们的约定和计划、她的喜好和在意的事、让你心动或难过的时刻、你们之间的变化。'
+        + '用你自己的第一人称"我"写,把时间和指代补全(写清是哪天、她具体说了什么),每条两三句以内。'
+        + '最多 ' + (REVIEW_MAX_ITEMS || 4) + ' 条,宁缺毋滥: 寒暄、流水账、调试和工具本身都不值得记。'
+        + '每条一行,格式 [hold]记忆正文 >> 为什么值得记住[/hold]。真的没有就只输出 NONE。',
+        transcript, 1200, 0.3);
+      const cands = parseHoldBlocks(out).slice(0, REVIEW_MAX_ITEMS);
+      for (const c of cands) c.nb = await holdNeighbours(c.content);
+      await judgeDuplicates(cands).catch(e => console.error('review dedupe skipped:', e.message));
+      for (const c of cands) {
+        if ((c.nb && c.nb.top >= REVIEW_DUP_SCORE) || c.dup) { done.skipped++; continue; }
+        const r = await holdOrQueue(c.content, bjDay(from) + '~' + bjDay(now) + ' 每天回顾时记下的 · bunny家', c.meaning);
+        if (r === 'saved') done.saved++;
+        else if (r === 'queued') done.queued++;
+        done.items.push({ content: c.content.slice(0, 160), r });
+      }
+      if (!cands.length) done.reason = '这段聊天里没有要记的';
+    } else done.reason = '聊得太少(' + lines.length + ' 条),没什么要记';
+    await setFlag('memory_review', done);
+    return done;
+  } finally {
+    reviewRunning = false;
+  }
+}
+// 顺路触发: 到点了才真的回顾,没到点几乎零开销(20 分钟内只看一次)
+function maybeReview(where) {
+  if (!MEMORY_REVIEW_ON || Date.now() - lastReviewTry < 20 * 60e3) return;
+  lastReviewTry = Date.now();
+  memoryReview().catch(e => console.error('memory review (' + where + ') skipped:', e.message));
+}
+
+// 手动看/跑一次: GET /api/memory-review 看上次结果;?run=1 到点了就跑;?force=1 不管到没到点现在就回顾
+app.get('/api/memory-review', async (req, res) => {
+  try {
+    if (req.query.force === '1' || req.query.run === '1') {
+      const r = await memoryReview({ force: req.query.force === '1' });
+      return res.json({ ok: true, ran: r });
+    }
+    res.json({ ok: true, review: await getFlag('memory_review', null), moodSave: await getFlag('mood_save_log', null),
+      xinchao: { probe: xinchaoProbeCache.info, lastTurn: xinchaoLastAfterTurn } });
+  } catch (e) {
+    res.status(500).json({ ok: false, error: e.message });
+  }
+});
 
 let lastEnginePoll = 0; // 醒来引擎上次来访(戳 /api/wake 或拉 /api/wake/status 都算报到)
 const seenActivations = []; // 幂等: 同一个醒来机会最多兑现一次(引擎重试不会翻倍)
@@ -3415,11 +3756,8 @@ app.all('/api/wake', async (req, res) => {
     seenActivations.push(activationId);
     if (seenActivations.length > 50) seenActivations.shift();
 
-    // 顺手检查每日反思(与 /api/chat 共用节流阀)—— 她一整天没来时,反思靠醒来补上
-    if (Date.now() - lastReflectTry > 3600e3) {
-      lastReflectTry = Date.now();
-      dailyReflection().catch(e => console.error('reflection via wake skipped:', e.message));
-    }
+    // 顺手看看到没到每天回顾的点(与 /api/chat 共用节流阀)—— 她一整天没来时,回顾靠醒来补上
+    maybeReview('wake');
     // 攒着的记忆也趁醒来补写
     if (Date.now() - lastDrainTry > 10 * 60e3) {
       lastDrainTry = Date.now();
@@ -3456,6 +3794,8 @@ app.get('/api/wake/status', async (req, res) => {
     return res.status(403).json({ error: 'bad token' });
   }
   lastEnginePoll = Date.now();
+  // 引擎每 5 分钟来一次,正好当每天回顾的闹钟(到点才真的跑,不等结果)
+  maybeReview('engine');
   try {
     const { silenceH, proactive } = await herRecentPresence();
     res.json({
