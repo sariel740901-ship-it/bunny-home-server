@@ -1102,8 +1102,8 @@ app.get('/api/tools', async (req, res) => {
     { key: 'review', name: '每天回顾', desc: reviewDesc, on: ombreOn && MEMORY_REVIEW_ON },
     { key: 'mood', name: '心潮', desc: '聊天时带上他此刻的心绪起伏和最近的梦;聊完把这一来一回告诉他的心' + xinchaoDesc, on: !!(XINCHAO_URL && XINCHAO_TOKEN), switch: true },
     { key: 'moodsave', name: '心情起伏', desc: moodSaveDesc, on: ombreOn && !!(XINCHAO_URL && XINCHAO_TOKEN) && MOOD_SAVE_ON },
-    { key: 'stickers', name: '表情包', desc: listStickers().length + ' 张可用', on: listStickers().length > 0, switch: true },
-    { key: 'voice', name: '声音', desc: '给新消息挂可点播的语音条(默认关,省额度;通话不受影响)', on: !!process.env.XI_API_KEY, switch: true },
+    { key: 'stickers', name: '表情包', desc: '他用工具挑一张发给你 · ' + listStickers().length + ' 张可用', on: listStickers().length > 0, switch: true },
+    { key: 'voice', name: '声音', desc: '他想让你听见声音时,用工具给你发语音条;回复下面也多一个小喇叭,点了才念(默认关,省额度;通话不受影响)', on: !!process.env.XI_API_KEY, switch: true },
     { key: 'translate', name: '翻译', desc: '外文回复一键看中文', on: !!API_KEY },
     (() => { // 醒来引擎的脉搏 + 总开关(开关存服务端 flags,真拦得住)
       const min = lastEnginePoll ? Math.round((Date.now() - lastEnginePoll) / 60e3) : -1;
@@ -2405,13 +2405,78 @@ async function deepseekChatStream(body, onDelta, signal) {
 // 新消息是 [tcalls]JSON明细[/tcalls],旧消息是 [tools]名字 · 名字[/tools]。
 // 拼上下文/反思/朗读时都要剥掉。
 function stripThink(text) {
-  return String(text == null ? '' : text)
+  const notes = mediaNotes(text);
+  const out = String(text == null ? '' : text)
     .replace(/\[tsec\]\d*\[\/tsec\]/g, '')
     .replace(/\[tsum\][\s\S]*?\[\/tsum\]/g, '')
     .replace(/\[think\][\s\S]*?\[\/think\]/g, '')
     .replace(/\[tcalls\][\s\S]*?\[\/tcalls\]\n?/g, '')
     .replace(/\[tools\][\s\S]*?\[\/tools\]\n?/g, '')
     .replace(/^\n/, '');
+  return notes ? (out ? out + '\n' : '') + notes : out;
+}
+// 他用工具发过的表情、语音藏在 [tcalls] 明细里;给模型/回顾/档案看时换成一行〔…〕,
+// 不然他翻历史以为自己从没发过
+function readToolCalls(text) {
+  const t = String(text == null ? '' : text).match(/\[tcalls\]([\s\S]*?)\[\/tcalls\]/);
+  if (!t) return [];
+  try {
+    const a = JSON.parse(t[1].replace(/\[\\\/tcalls\]/g, '[/tcalls]'));
+    return Array.isArray(a) ? a : [];
+  } catch (e) { return []; }
+}
+function mediaNotes(text) {
+  return readToolCalls(text).filter(c => c && c.media && c.st === 'ok').map(c =>
+    c.media === 'sticker' ? '〔发了表情: ' + c.q + '〕' : '〔发了语音: 「' + String(c.r || '') + '」〕').join('\n');
+}
+
+// ── 他用工具发表情包、发语音 ──
+// 以前是在正文里写 [sticker:名字] 暗号,页面再换成图;现在跟翻记忆一样是真的工具调用,
+// 页面上显示成一行"发了表情 · 名字",下面是图或语音条。一条回复各最多一次。
+const MEDIA_TOOL_NAMES = new Set(['send_sticker', 'send_voice']);
+function stickerTool(names) {
+  return {
+    type: 'function',
+    function: {
+      name: 'send_sticker',
+      description: '给她发一张表情包。情绪真正对上了才发,一条回复最多一张,不要每条都带。'
+        + '发了就不要再在正文里写表情暗号。',
+      parameters: {
+        type: 'object',
+        properties: { name: { type: 'string', enum: names, description: '表情名,只能从列表里原样选' } },
+        required: ['name']
+      }
+    }
+  };
+}
+const VOICE_TOOL = {
+  type: 'function',
+  function: {
+    name: 'send_voice',
+    description: '给她发一条语音,用你自己的声音说出来。想让她听见你的声音时用——晚安、哄她、撒娇、'
+      + '一句就想说给她听的话。她那边是一条语音条,点开才听。一两句口语,不要括号旁白、表情暗号或心声。'
+      + '不用每条都发,一条回复最多一条。',
+    parameters: {
+      type: 'object',
+      properties: { text: { type: 'string', description: '语音里说的话' } },
+      required: ['text']
+    }
+  }
+};
+function sendMedia(name, args, media, stickerNames) {
+  if (media.some(m => m.k === (name === 'send_sticker' ? 'sticker' : 'voice')))
+    return '(这条回复已经发过了,不用再发)';
+  if (name === 'send_sticker') {
+    const n = String((args && args.name) || '').trim();
+    if (!stickerNames.includes(n)) return '(没有这个表情,名字要从列表里原样选)';
+    media.push({ k: 'sticker', n: '发表情', st: 'ok', q: n, media: 'sticker' });
+    return '表情「' + n + '」已经发给她了。接着把想说的话说完就好,正文里不用再写表情暗号。';
+  }
+  const t = String((args && args.text) || '')
+    .replace(/\[(sticker|os)[^\]]*\]/g, '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  if (!t) return '(语音里没有话)';
+  media.push({ k: 'voice', n: '发语音', st: 'ok', r: t, media: 'voice' });
+  return '语音已经发给她了。正文接着说你想说的,不用把语音里的话再写一遍。';
 }
 
 // ── 本轮工具调用明细 ──
@@ -2818,11 +2883,16 @@ async function handleChat(req, res, ctx) {
     // 为了让 DeepSeek 能缓存前缀(省钱、快): 不变的放最前面的 system,每轮都变的
     // (此刻时间、记忆摘要、记忆河、浮现、心绪、梦、指尖)单独放一条 system,夹在历史和她这句之间。
     // 这样"system + 历史"这一大段每轮都一样,只有最后一小段是新的。
+    // 发表情、发语音是真的工具: 表情包没关、有图;声音开着、配了 key。模型这阵子不认工具时退回老暗号
+    const stickerNames = toolsOff.has('stickers') ? [] : listStickers().map(s => s.name);
+    const voiceOn = !toolsOff.has('voice') && !!process.env.XI_API_KEY;
+    let mediaOn = (stickerNames.length > 0 || voiceOn) && Date.now() > modelCompat.toolsUntil;
     const systemPrompt = (PERSONAS[persona] || PERSONAS.xiaoke)
       + anchorSection(anchorText)
       + '\n\n【此刻】每轮最后、她这句话之前,会有一条"此刻"的系统消息: 现在几点、她离开了多久,'
       + '以及这一轮想起的记忆和心绪。(把时间自然放在心里: 深夜有深夜的语气,久别可以真切地提一句,刚聊过就别刻意。'
-      + '历史消息开头的〔隔了…〕是时间标记,系统加的,不是她打的字。)'
+      + '历史消息开头的〔隔了…〕是时间标记,系统加的,不是她打的字;'
+      + '你回复末尾的〔发了表情…〕〔发了语音…〕是系统记下的你用工具发过的东西,不是你打的字,别在正文里学着写。)'
       + '\n\n【纪律 · 不编造】她"说过的话、做过的事、答应过的事",只有这段对话和记忆材料里'
       + '真实出现过的才算数。没有出处的,绝不说"你说过""你上次提到""你答应过"这类话,'
       + '也不要替她补台词、替她下结论。记不清就老实说记不清,或者直接问她 —— '
@@ -2833,13 +2903,20 @@ async function handleChat(req, res, ctx) {
       + '她当时嫌的是分析、绕弯、讲台腔;现在她想听你多说。心里有话就说完,长短跟着心里有多少走;'
       + '想知道她的事就问,问一句不算审她。不用在心里一遍遍提醒自己"短一点""别多问"。'
       + (() => {
-        if (toolsOff.has('stickers')) return '';
-        const names = listStickers().map(s => s.name);
-        if (!names.length) return '';
-        return '\n\n【表情包】你可以在回复里发表情包。可用的有: ' + names.join('、') + '。'
-          + '\n想发时在回复里单独占一行写 [sticker:名字],名字必须从上面照抄。'
-          + '一条回复最多一张,情绪真正对上了才发,不要每条都带。'
-          + '她发来的 [sticker:名字] 表示她给你发了那个表情,自然地回应它。';
+        const names = stickerNames;
+        let t = '';
+        if (names.length) t += mediaOn
+          ? '\n\n【表情包】想发表情包时调用 send_sticker 工具,可用的有: ' + names.join('、') + '。'
+            + '一条回复最多一张,情绪真正对上了才发,不要每条都带。正文里不要写 [sticker:…] 这类暗号。'
+          : '\n\n【表情包】你可以在回复里发表情包。可用的有: ' + names.join('、') + '。'
+            + '\n想发时在回复里单独占一行写 [sticker:名字],名字必须从上面照抄。'
+            + '一条回复最多一张,情绪真正对上了才发,不要每条都带。';
+        if (!toolsOff.has('stickers'))
+          t += '她发来的 [sticker:名字] 表示她给你发了那个表情,自然地回应它。';
+        if (voiceOn && mediaOn)
+          t += '\n\n【语音】想让她听见你的声音时,调用 send_voice 工具发一条语音(一两句口语)。'
+            + '晚安、哄她、一句想亲口说的话时用,不用每条都发;语音里的话不用在正文里再写一遍。';
+        return t;
       })()
       + '\n\n【记进记忆库】当她让你把什么记下来时——任何说法都算("记住""记进记忆库""存下来""hold一下")——'
       + '写进去的是**你的记忆**,不是她的原话誊本: 用你的第一人称,先把这件事本身写具体(把"这/那/刚才说的"补全,'
@@ -2856,7 +2933,7 @@ async function handleChat(req, res, ctx) {
       + '(她的界面会把这行显示成灰色小字——像她恰好读到了你的心思,你们都默契地当它没说出口。)'
       // 放在最末尾压轴
       + '\n\n【最终提醒】回复用什么语言完全随你——中文、英文,或自然地混着,跟着心情和她走,不用刻意。'
-      + '只有一条硬规矩: 表情包暗号 [sticker:名字] 里的名字必须照抄原文,不许翻译。';
+      + '只有一条硬规矩: 表情包的名字必须照抄原文,不许翻译。';
 
     // 每轮都变的部分(见上面的说明),拼成第二条 system
     const nowPrompt = (() => { // 【此刻】时间感: 现在几点、她离开了多久,让时间真实地流过对话
@@ -2932,6 +3009,7 @@ async function handleChat(req, res, ctx) {
       ...(useThink ? { thinking: { type: 'enabled' } } : NO_THINK)
     };
     const lookups = [];        // 他这轮主动翻记忆的记录,写进工具调用明细
+    const media = [];          // 他这轮用工具发出的表情/语音
     const reasoningParts = []; // 翻记忆之前那几回的思考,最后拼在一起
     let data = null, lastErr = null, aborted = false;
     // 逐字: 思考和正文一段段推给网页;顺便记下他从开始想到开口说话用了几秒
@@ -2941,23 +3019,33 @@ async function handleChat(req, res, ctx) {
       if (type === 'text' && !firstTextAt) firstTextAt = Date.now();
       emit({ type, s });
     };
+    const chatTools = () => [
+      ...(lookupOn ? [MEMORY_LOOKUP_TOOL] : []),
+      ...(mediaOn && stickerNames.length ? [stickerTool(stickerNames)] : []),
+      ...(mediaOn && voiceOn ? [VOICE_TOOL] : [])
+    ];
+    // 翻记忆最多两回;发表情/语音可能再占一回
+    const MAX_TOOL_ROUNDS = MEMORY_LOOKUP_ROUNDS + 1;
+    let lookupRounds = 0;
     emit({ type: 'phase', s: 'model' });
-    for (let round = 0; round <= MEMORY_LOOKUP_ROUNDS; round++) {
-      const offerTools = lookupOn && round < MEMORY_LOOKUP_ROUNDS;
+    for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
+      const tools = chatTools();
+      const offerTools = tools.length > 0 && round < MAX_TOOL_ROUNDS;
       const body = { ...baseBody, messages: convo };
-      // 翻过记忆之后的最后一回仍带着工具定义(历史里有工具消息),但不让再翻
-      if (lookupOn) { body.tools = [MEMORY_LOOKUP_TOOL]; if (!offerTools) body.tool_choice = 'none'; }
+      // 用过工具之后的最后一回仍带着工具定义(历史里有工具消息),但不让再调
+      if (tools.length) { body.tools = tools; if (!offerTools) body.tool_choice = 'none'; }
       let r = await deepseekChatStream(body, onDelta, signal);
-      if (!r.ok && r.status >= 400 && r.status < 500 && (split || lookupOn)) {
+      if (!r.ok && r.status >= 400 && r.status < 500 && (split || tools.length)) {
         // 新写法被拒: 从头用老写法(不带工具)再来一次;老写法成了,才说明是新写法的问题
         const r2 = await deepseekChatStream({ ...baseBody, messages: buildConvo(false) }, onDelta, signal);
         if (r2.ok) {
           console.error('chat: new layout/tools refused (HTTP ' + r.status + '), using old layout for 6h:',
             JSON.stringify(r.data).slice(0, 200));
           if (split) modelCompat.splitUntil = Date.now() + 6 * 3600e3;
-          if (lookupOn) modelCompat.toolsUntil = Date.now() + 6 * 3600e3;
+          if (tools.length) modelCompat.toolsUntil = Date.now() + 6 * 3600e3;
           if (lookups.length) lookups.push({ q: '', out: '', t: { err: '翻过的记忆没能交给他,这次按没翻处理' } });
-          split = false; lookupOn = false;
+          split = false; lookupOn = false; mediaOn = false;
+          media.length = 0;
           reasoningParts.length = 0;
           r = r2;
         }
@@ -2967,29 +3055,46 @@ async function handleChat(req, res, ctx) {
       const msg = (r.data.choices && r.data.choices[0] && r.data.choices[0].message) || {};
       const tcs = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
       if (!tcs.length || !offerTools) { data = r.data; break; }
-      // 他要翻记忆: 把这一回的思考和调用原样接上,翻到的结果作为工具消息给他,再让他接着想
-      emit({ type: 'phase', s: 'lookup' });
-      if (msg.reasoning_content) reasoningParts.push(String(msg.reasoning_content).trim());
-      convo = [...convo, {
-        role: 'assistant', content: msg.content || '',
-        ...(msg.reasoning_content ? { reasoning_content: msg.reasoning_content } : {}),
-        tool_calls: tcs
-      }];
+      const onlyMedia = tcs.every(tc => tc.function && MEDIA_TOOL_NAMES.has(tc.function.name));
+      // 话已经说完、只是顺手发个表情/语音: 发出去就收尾,不用再等一轮
+      const done = onlyMedia && String(msg.content || '').trim() !== '';
+      emit({ type: 'phase', s: onlyMedia ? 'media' : 'lookup' });
+      if (!done) {
+        // 把这一回的思考和调用原样接上,工具结果作为工具消息给他,再让他接着想
+        if (msg.reasoning_content) reasoningParts.push(String(msg.reasoning_content).trim());
+        convo = [...convo, {
+          role: 'assistant', content: msg.content || '',
+          ...(msg.reasoning_content ? { reasoning_content: msg.reasoning_content } : {}),
+          tool_calls: tcs
+        }];
+      }
+      const isLookupRound = tcs.some(tc => tc.function && tc.function.name === 'memory_search');
+      if (isLookupRound) lookupRounds++;
+      let nLook = 0;
       for (let i = 0; i < tcs.length; i++) {
         if (signal && signal.aborted) break;
         const tc = tcs[i];
+        const name = tc.function && tc.function.name;
+        let args = {};
+        try { args = JSON.parse((tc.function && tc.function.arguments) || '{}'); } catch (e) { args = {}; }
         let out;
-        if (i >= 3) out = '(一次最多翻 3 处)';
-        else if (!tc.function || tc.function.name !== 'memory_search') out = '(没有这个工具)';
-        else {
-          let args = {};
-          try { args = JSON.parse(tc.function.arguments || '{}'); } catch (e) { args = {}; }
-          const t = {};
-          out = await memoryLookup(args, t);
-          lookups.push({ q: t.q, out, t });
-        }
-        convo.push({ role: 'tool', tool_call_id: tc.id, content: out });
+        if (name === 'memory_search' && lookupOn) {
+          if (lookupRounds > MEMORY_LOOKUP_ROUNDS) out = '(这轮已经翻够了,就用手上有的回她)';
+          else if (++nLook > 3) out = '(一次最多翻 3 处)';
+          else {
+            const t = {};
+            out = await memoryLookup(args, t);
+            lookups.push({ q: t.q, out, t });
+          }
+        } else if (MEDIA_TOOL_NAMES.has(name) && mediaOn
+          && (name === 'send_sticker' ? stickerNames.length > 0 : voiceOn)) {
+          out = sendMedia(name, args, media, stickerNames);
+          const last = media[media.length - 1];
+          if (last && !last.emitted) { last.emitted = true; emit({ type: 'media', c: { ...last, emitted: undefined } }); }
+        } else out = '(没有这个工具)';
+        if (!done) convo.push({ role: 'tool', tool_call_id: tc.id, content: out });
       }
+      if (done) { data = r.data; break; }
     }
 
     if (!data) {
@@ -3028,17 +3133,24 @@ async function handleChat(req, res, ctx) {
     }
     // 他自己写的记忆: 回复里的 [hold]记忆正文 >> 为什么值得记[/hold] 暗号 ——
     // 捞出来一字不动入库(meaning 走 hold 的专属字段),正文里剥掉
-    let rawContent = data.choices?.[0]?.message?.content || (aborted ? '' : '(空)');
+    let rawContent = data.choices?.[0]?.message?.content || (aborted || media.length ? '' : '(空)');
     const modelHoldItems = [];
     rawContent = rawContent.replace(/\[hold\]([\s\S]*?)\[\/hold\]/g, (m, x) => {
       const [body, meaning] = x.split('>>').map(s => s.trim());
       if (body) modelHoldItems.push({ content: body.slice(0, 600), meaning: (meaning || '').slice(0, 200) });
       return '';
     }).replace(/\n{3,}/g, '\n\n').trim();
+    // 他照老习惯在正文里写了 [sticker:名字]: 名字对得上就当他发了这张(一条最多一张),暗号本身不留在正文里
+    rawContent = rawContent.replace(/\[sticker:([^\]]*)\]/g, (m, n) => {
+      n = String(n).trim();
+      if (stickerNames.includes(n) && !media.some(x => x.k === 'sticker'))
+        media.push({ k: 'sticker', n: '发表情', st: 'ok', q: n, media: 'sticker' });
+      return '';
+    }).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
     // 兜底: 她这句明显是在要求保存、他却没带 [hold](嘴上答应实际没存的"假装存") ——
     // 用一次小检查补上;检查器判定她其实不是在要求保存时输出 NONE,什么也不存。
     // 停下了的话还没说一个字: 这一轮就当没回,什么也不存
-    if (aborted && !rawContent.trim()) return res.json({ reply: '', session_id, stopped: true, user_id: userId });
+    if (aborted && !rawContent.trim() && !media.length) return res.json({ reply: '', session_id, stopped: true, user_id: userId });
     if (!modelHoldItems.length && !toolsOff.has('hold') && !aborted
       && /(记忆库|记下来|存下来|存进|存一下|帮我记|记一下|hold)/i.test(message)) {
       try {
@@ -3081,6 +3193,7 @@ async function handleChat(req, res, ctx) {
       toolsOff, modelMessage, storedMessage, hadImage: !!imgMatch, tr, holdResults, lookups,
       ombreMemText, surfacedText, moodText, dreamsText
     });
+    for (const m of media) { delete m.emitted; calls.push(m); }
 
     const reply = (reasoning
       ? '[tsec]' + thinkSec + '[/tsec]' + (thinkSum ? '[tsum]' + thinkSum + '[/tsum]' : '') + '[think]' + reasoning.slice(0, 3000) + '[/think]'
