@@ -1,5 +1,17 @@
 @echo off
-rem Е▐▄Е┤╩Д╦─Ф╛║: ФЁ╗Е├▄Ф╞▐Е╓╘ 04:30 Х┤╙Е┼╗Е╓┤Д╩╫(schtasks Х╝║Е┬▓Д╩╩Е┼║),И┘█Е░┬Ф╦┘Ф≥╗Е├╩Г╩⌠Ф≈╤Ф╝╣,Е╓┤Д╩╫Ф≈╤Д╩√Г²║Е╬≈Ф°─Ф╡┴Ц─┌
-schtasks /Create /TN "BunnyXinchaoBackup" /TR "\"%~dp0backup-xinchao.bat\"" /SC DAILY /ST 04:30 /F
-if %errorlevel%==0 (echo Б°⌠ Хё┘Е╔╫Д╨├: Ф╞▐Е╓╘ 04:30 Х┤╙Е┼╗Е╓┤Д╩╫Е╟▐Е┘▀Г └Е©┐) else (echo ! Е╓╠Х╢╔,Х╞∙Х╞∙Е▐ЁИ■╝"Д╩╔Г╝║Г░├Е▒≤Х╨╚Д╩╫Х©░Х║▄")
+rem ╠╬нд╪Ч╟╢ GBK ╠ЮбК╠ё╢Ф(жпнд Windows ╣д cmd пХр╙),GitHub мЬрЁио©╢вейгбрбК,уЩЁё║ё
+rem к╚╩Вр╩╢н: в╒╡АпдЁ╠ 3.x ╣двт╤╞╠╦╥щ╪ф╩╝хннЯ(╦╡╦г╬и╣д 2.6 хннЯ BunnyXinchaoBackup)║ё
+rem а╫╦Ж╢╔╥╒╣Ц: ц©╢н©╙╩З╣гб╪╨С 5 ╥жжс(вНнх),╪сц©лЛ 04:30(╣ГдтеЖги©╙ве╬мтыйур╩╢н)║ё
+rem ╡╩╧э╪ф╩╝хннЯв╟ц╩в╟ио,вН╨С╤╪╩А╣╠Ё║еэр╩╢н╠╦╥щ,хцдЦа╒©л©╢╣╫╫А╧Ш║ё
+set SCRIPT=%~dp0backup-xinchao.bat
+
+schtasks /Create /TN "BunnyXinchaoBackup" /TR "\"%SCRIPT%\"" /SC ONLOGON /DELAY 0005:00 /F >nul 2>&1
+if errorlevel 1 (echo ! ©╙╩З╢╔╥╒ц╩в╟ио,ср╪Э"рт╧эюМт╠иМ╥щткпп"тыйтр╩╢н) else (echo OK ©╙╩З╢╔╥╒в╟╨цак)
+schtasks /Create /TN "BunnyXinchaoBackupNight" /TR "\"%SCRIPT%\"" /SC DAILY /ST 04:30 /F >nul 2>&1
+if errorlevel 1 (echo ! р╧╪Д╢╔╥╒ц╩в╟ио) else (echo OK ц©лЛ 04:30 в╟╨цак)
+echo.
+echo ожтз╣╠Ё║еэр╩╢н╠╦╥щ:
+echo ----------------------------------------
+call "%SCRIPT%"
+echo ----------------------------------------
 pause

@@ -11,7 +11,7 @@
 //   3. 原子写回;心潮按文件修改时间刷新缓存,不用重启容器
 //
 // 用法(PowerShell,心潮目录下):
-//   node C:\Users\23803\bunny-home-server\xinchao3\backfill-personality-2026-09.mjs
+//   node C:\Users\23803\bunny-home-server\xinchao\backfill-personality-2026-09.mjs
 // 不想立刻写入,先看会改成什么样:  在命令末尾加 --dry-run
 // 文件不在默认位置:                 设 PERSONALITY_PATH=... 环境变量,或作为第一个参数传路径
 

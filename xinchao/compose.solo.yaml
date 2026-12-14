@@ -1,5 +1,5 @@
 # 放到 xinchao-nian 仓库根目录(和它自带的 compose.yaml 并排)。
-# 咱家走"最小升级": 只跑这包里的心潮 3.x 引擎,OB 继续用家里的原版 ——
+# 咱家只跑这包里的心潮引擎(3.x/4.x 通用),OB 继续用家里的原版 ——
 # 所以不用它自带的联合 compose,用这份单跑的。
 # 启动: docker compose -f compose.solo.yaml up -d --build
 services:
@@ -11,6 +11,8 @@ services:
     volumes:
       - ./state:/app/state            # 他的心绪史/梦/性格内核/锚点,全在这
       - ./memory-data:/memory-data    # OB 心跳文件
+      # 4.x: 规则和念头罐挂进来,改 xinchao/configs/ 里的 json 一分钟内生效,不用重建
+      - ./xinchao/configs:/app/configs:ro
     restart: unless-stopped
     extra_hosts:
       - "host.docker.internal:host-gateway"

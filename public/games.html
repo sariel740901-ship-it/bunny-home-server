@@ -206,6 +206,11 @@ body:not(.at-home) #gHead{display:none}
 .gtile .gico svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .gtile .gt{font-family:var(--serif);font-size:15.5px;font-weight:600;letter-spacing:.2px}
 .gtile .gd{font-size:11.5px;color:var(--muted);line-height:1.5}
+.gduo{display:flex;gap:6px;margin-top:auto}
+.gduo button{flex:1;height:30px;border:none;border-radius:10px;background:var(--chip,rgba(0,0,0,.05));color:var(--text);font:inherit;font-size:12.5px;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.gduo button:active{transform:scale(.95)}
+.gtile.duo{cursor:default}
+.gtile.duo:active{transform:none}
 .gtile.sm{align-items:center;padding:12px 4px;gap:6px;border-radius:18px}
 .gtile.sm .gt{font-family:inherit;font-size:12.5px;font-weight:500}
 .glabel{font-size:11px;letter-spacing:1.5px;color:var(--muted);font-weight:600;margin:16px 2px 10px}
@@ -232,9 +237,7 @@ body:not(.at-home) #gHead{display:none}
     <div class="gcard hide" id="qtBanner"></div>
     <div class="gtiles">
     <div class="gtile" onclick="go('tarot')"><div class="gico" style="--ic:#8A78C0"><svg viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="17" rx="2"/><path d="M12 8l2.4 3.5L12 15l-2.4-3.5z"/></svg></div><div class="gt">塔罗牌</div><div class="gd">抽一把，让他带着你们的日子解给你听</div></div>
-    <div class="gtile" onclick="go('story')"><div class="gico" style="--ic:#5F76A6"><svg viewBox="0 0 24 24"><path d="M5 4h10l4 4v12H5z"/><path d="M15 4v4h4"/><path d="M8.5 11h7M8.5 14.5h7M8.5 18h4"/></svg></div><div class="gt">文游</div><div class="gd">他说书，你走故事；或者一人一段接龙</div></div>
-    <div class="gtile" onclick="go('book')"><div class="gico" style="--ic:#B0823F"><svg viewBox="0 0 24 24"><path d="M12 6C10.4 4.4 8.4 3.8 4 3.8v14.7c4.4 0 6.4.6 8 2.2 1.6-1.6 3.6-2.2 8-2.2V3.8c-4.4 0-6.4.6-8 2.2z"/><path d="M12 6v14.7"/></svg></div><div class="gt">书房</div><div class="gd">一起读一本书，你翻到哪页他看哪页</div></div>
-    <div class="gtile" onclick="location.href='/study.html'"><div class="gico" style="--ic:#6F9468"><svg viewBox="0 0 24 24"><path d="M12 4L3 8l9 4 9-4z"/><path d="M6.5 9.8V15c0 1.5 2.5 2.8 5.5 2.8s5.5-1.3 5.5-2.8V9.8"/><path d="M21 8v5"/></svg></div><div class="gt">自习室</div><div class="gd">每天五个词，他陪你背、默、说</div></div>
+    <div class="gtile duo"><div class="gico" style="--ic:#B0823F"><svg viewBox="0 0 24 24"><path d="M12 6C10.4 4.4 8.4 3.8 4 3.8v14.7c4.4 0 6.4.6 8 2.2 1.6-1.6 3.6-2.2 8-2.2V3.8c-4.4 0-6.4.6-8 2.2z"/><path d="M12 6v14.7"/></svg></div><div class="gt">书和故事</div><div class="gd">一起读一本书，或者他说书你走故事</div><div class="gduo"><button onclick="go('book')">读书</button><button onclick="go('story')">文游</button></div></div>
     </div>
     <div class="glabel">棋摊</div>
     <div class="gtiles four">

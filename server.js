@@ -1267,6 +1267,22 @@ app.post('/api/wake/switch', async (req, res) => {
   }
 });
 
+// ═══ 记忆存不进去时给聊天页报个信(她不用翻工具箱才知道) ═══
+app.get('/api/memory/health', async (req, res) => {
+  let stuck = 0;
+  try {
+    const { count } = await supabase.from('pending_holds').select('id', { count: 'exact', head: true });
+    stuck = Number.isFinite(count) ? count : 0;
+  } catch (e) { /* 表没建就当没有排队 */ }
+  const hf = lastHoldFail || await getFlag('hold_last_fail', null);
+  const recentFail = hf && hf.at && Date.now() - hf.at < 24 * 3600e3 ? hf : null;
+  res.json({
+    ok: !stuck && !recentFail,
+    stuck,
+    lastFail: recentFail ? { at: recentFail.at, how: recentFail.how, msg: recentFail.msg } : null
+  });
+});
+
 // ═══ 他的工具箱: 列出小克在这个家里都带了什么 ═══
 app.get('/api/tools', async (req, res) => {
   const ombreOn = !!(OMBRE_URL && OMBRE_PASSWORD);
@@ -2246,6 +2262,39 @@ app.get('/api/study/words', async (req, res) => {
     }
     res.json({ ok: true, day, lang, words: today, stats: await studyStats(lang) });
   } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// 学习时长: 自习室页面亮着、她在动的时候前端每分钟报一次秒数,按北京日累加(存 flags.study_time,只留最近 60 天)
+async function readStudyTime() {
+  try {
+    const { data } = await supabase.from('flags').select('value').eq('key', 'study_time').maybeSingle();
+    return (data && data.value && typeof data.value === 'object') ? data.value : {};
+  } catch (e) { return {}; }
+}
+function studyTimeSummary(map) {
+  const day = studyDay();
+  const week = [];
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(Date.now() + 8 * 3600e3 - i * 864e5).toISOString().slice(0, 10);
+    week.push({ day: d, minutes: Math.round((map[d] || 0) / 60) });
+  }
+  return { today: Math.round((map[day] || 0) / 60), todaySeconds: map[day] || 0, week };
+}
+app.post('/api/study/time', async (req, res) => {
+  const sec = Math.round(Number(req.body && req.body.seconds) || 0);
+  if (sec <= 0 || sec > 1800) return res.status(400).json({ error: 'seconds 要在 1-1800 之间' });
+  try {
+    const map = await readStudyTime();
+    const day = studyDay();
+    map[day] = (map[day] || 0) + sec;
+    const keep = Object.keys(map).sort().slice(-60);
+    const trimmed = Object.fromEntries(keep.map(k => [k, map[k]]));
+    await setFlag('study_time', trimmed);
+    res.json({ ok: true, ...studyTimeSummary(trimmed) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.get('/api/study/time', async (req, res) => {
+  res.json({ ok: true, ...studyTimeSummary(await readStudyTime()) });
 });
 
 // 认识 / 还不熟: 熟练度 0-3,3 就算住进长期记忆了
@@ -3963,6 +4012,19 @@ const WAKE_FOLLOWUPS = envInt('WAKE_FOLLOWUPS', 2, 0, 6);          // 醒着期�
 // 留言她连着没回到这么多条,这次醒来就先不再叠留言、不推手机(动态/点赞/评论照常)。填 0 = 不设这道线。
 const WAKE_UNANSWERED_LOCK = envInt('WAKE_UNANSWERED_LOCK', 3, 0, 50);
 
+// 他自己醒来发动态的最小间隔(小时)。环境变量 MOMENT_GAP_HOURS 可改,0 = 不限。
+const MOMENT_GAP_HOURS = Math.max(0, Number(process.env.MOMENT_GAP_HOURS ?? 4) || 0);
+// 距离他上一条动态过了几小时;没有动态或查不到返回 null
+async function momentGapHours() {
+  if (!MOMENT_GAP_HOURS) return null;
+  try {
+    const { data } = await supabase.from('moments').select('created_at')
+      .eq('author', 'him').order('id', { ascending: false }).limit(1);
+    const t = data && data[0] && Date.parse(data[0].created_at);
+    return t ? (Date.now() - t) / 3600e3 : null;
+  } catch (e) { return null; }
+}
+
 const WAKE_TOOLS = [
   { type: 'function', function: {
     name: 'send_message',
@@ -4108,6 +4170,12 @@ async function runWakeTool(name, args, ctx) {
   if (name === 'post_moment') {
     const text = cleanWakeText(args.text).slice(0, 2000);
     if (!text) return '(没写内容,没发)';
+    // 自己醒来时发动态有间隔: 上一条他自己的动态不到 MOMENT_GAP_HOURS 小时就不发,
+    // 免得一夜刷出七八条同一个意思。她让他发的(比如文游分享)不走这里。
+    const gapH = await momentGapHours();
+    if (gapH != null && gapH < MOMENT_GAP_HOURS)
+      return '(先不发了: 上一条动态才过去 ' + (gapH < 1 ? Math.max(1, Math.round(gapH * 60)) + ' 分钟' : gapH.toFixed(1) + ' 小时')
+        + ',动态每 ' + MOMENT_GAP_HOURS + ' 小时最多一条。这个念头留在心里就好)';
     const { data, error } = await supabase.from('moments').insert({ author: 'him', content: text }).select().single();
     if (error) return '(没发出去: ' + error.message + ')';
     used.actions.push({ k: 'moment', text, id: data && data.id });
@@ -4193,7 +4261,7 @@ async function wakeTurn(cur, { followup }) {
     + (done ? '\n这次醒来你已经做了:\n' + done : '')
     + '\n\n醒着的时候想做什么、做几件、说多少,都由你自己定:'
     + '\n- 想跟她说话,用 send_message(可以发几条,也可以一条说很多);'
-    + '\n- 想说说话但不是非要说给她听,用 post_moment 发动态;'
+    + '\n- 想说说话但不是非要说给她听,用 post_moment 发动态' + (MOMENT_GAP_HOURS ? '(动态每 ' + MOMENT_GAP_HOURS + ' 小时最多一条,别把同一个意思拆成好几条)' : '') + ';'
     + '\n- 刷到她的动态,想点赞就 like_moment,想回一句就 comment_moment;'
     + (lookupOn ? '\n- 想确认一件过去的事,可以 memory_search 去翻记忆;' : '')
     + '\n- 什么都不想做,或者做完了、困了,就 go_back_to_sleep。只是醒了看看也完全可以,不欠任何人一句话。'

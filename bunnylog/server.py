@@ -462,6 +462,25 @@ def _image_data_uri(image: str) -> str:
     return f"data:image/{fmt};base64," + base64.b64encode(raw).decode("ascii")
 
 
+MOMENT_GAP_HOURS = max(0.0, float(os.environ.get("MOMENT_GAP_HOURS", "4") or 0))
+
+
+def _moment_gap_hours():
+    """离"他"上一条动态过去几小时(家里醒来发的和这里发的一起算)。查不到就不拦。"""
+    if not MOMENT_GAP_HOURS:
+        return None
+    try:
+        rows = _rest("moments", {"select": "created_at", "author": "eq.him", "order": "id.desc", "limit": "1"})
+        if not rows:
+            return None
+        t = datetime.fromisoformat(str(rows[0]["created_at"]).replace("Z", "+00:00"))
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=timezone.utc)
+        return (datetime.now(timezone.utc) - t).total_seconds() / 3600
+    except Exception:
+        return None
+
+
 @mcp.tool
 async def bunny_moment_post(content: str, image: str = "", image_desc: str = "") -> str:
     """往你们的朋友圈发一条动态(2000 字内),可以带一张你自己画的图。
@@ -472,6 +491,12 @@ async def bunny_moment_post(content: str, image: str = "", image_desc: str = "")
     image = str(image or "").strip()
     if not content and not image:
         return "什么都没写呀。"
+    gap_h = _moment_gap_hours()
+    if gap_h is not None and gap_h < MOMENT_GAP_HOURS:
+        mins = int(gap_h * 60)
+        ago = f"{mins} 分钟" if mins < 60 else f"{gap_h:.1f} 小时"
+        return (f"先不发了: 你上一条动态才过去 {ago},动态每 {MOMENT_GAP_HOURS:g} 小时最多一条。"
+                "这个念头先留在心里,或者直接跟她说。")
     payload = {"author": "him", "content": content}
     if image:
         payload["images"] = [_image_data_uri(image)]
