@@ -1,18 +1,59 @@
 @echo off
-rem å¤‡ä»½å°å…‹çš„å¿ƒ(3.x ç‰ˆ) â€”â€” å¿ƒç»ªå²+æ¢¦+æ€§æ ¼å†…æ ¸+é”šç‚¹,å…¨æ”¶è¿› jiake-memory ä¿é™©ç®±ã€‚
-rem ç”¨æ³•: æ›¿æ¢æ‰è®¡åˆ’ä»»åŠ¡é‡ŒåŸæ¥çš„ backup-xinchao.bat(æˆ–æŠŠå¿«æ·æ–¹å¼æŒ‡åˆ°è¿™é‡Œ)ã€‚
+rem ±¾ÎÄ¼ş°´ GBK ±àÂë±£´æ(ÖĞÎÄ Windows µÄ cmd ĞèÒª),GitHub ÍøÒ³ÉÏ¿´×ÅÊÇÂÒÂë,Õı³£¡£
+rem ±¸·İĞ¡¿ËµÄĞÄ(3.x °æ): ĞÄĞ÷Ê·+ÃÎ+ĞÔ¸ñÄÚºË+Ãªµã+Ğ¡Îİ,È«ÊÕ½ø jiake-memory ±£ÏÕÏä¡£
+rem Ã¿Ò»²½Ê§°Ü¶¼»áÃ÷Ëµ,git µÄÊä³ö²»Òş²Ø;ÍÆËÍÓÀÔ¶Ö´ĞĞ,±¾µØÔÜ×ÅÃ»ÍÆÉÏÈ¥µÄÌá½»Ò²»áÒ»²¢ÍÆ¡£
 set XINCHAO=C:\Users\23803\xinchao-nian
 set VAULT=C:\Users\23803\jiake-memory
 
-if not exist "%XINCHAO%\state\state.json" (echo ! æ²¡æ‰¾åˆ° %XINCHAO%\state\state.json,æ”¹ä¸€ä¸‹æœ¬æ–‡ä»¶é¡¶éƒ¨çš„è·¯å¾„ & pause & exit /b)
-if not exist "%VAULT%" (echo ! æ²¡æ‰¾åˆ°ä¿é™©ç®± %VAULT%,æ”¹ä¸€ä¸‹æœ¬æ–‡ä»¶é¡¶éƒ¨çš„è·¯å¾„ & pause & exit /b)
+if not exist "%XINCHAO%\state\state.json" (
+  echo ! Ã»ÕÒµ½ %XINCHAO%\state\state.json
+  echo   ĞÄ³± 3.x µÄÄ¿Â¼²»½Ğ xinchao-nian µÄ»°,¸ÄÒ»ÏÂ±¾ÎÄ¼ş¶¥²¿µÄ XINCHAO Â·¾¶
+  pause
+  exit /b 1
+)
+if not exist "%VAULT%\.git" (
+  echo ! Ã»ÕÒµ½±£ÏÕÏä %VAULT% ,ÒªÏÈ°Ñ jiake-memory ¿ËÂ¡µ½ÕâÀï
+  pause
+  exit /b 1
+)
 if not exist "%VAULT%\xinchao" mkdir "%VAULT%\xinchao"
 copy /y "%XINCHAO%\state\state.json" "%VAULT%\xinchao\state.json" >nul
+if errorlevel 1 (
+  echo ! ¸´ÖÆ state.json Ê§°Ü
+  pause
+  exit /b 1
+)
 if exist "%XINCHAO%\state\transitions.jsonl" copy /y "%XINCHAO%\state\transitions.jsonl" "%VAULT%\xinchao\transitions.jsonl" >nul
 if exist "%XINCHAO%\state\personality.json" copy /y "%XINCHAO%\state\personality.json" "%VAULT%\xinchao\personality.json" >nul
 if exist "%XINCHAO%\state\cabin.json" copy /y "%XINCHAO%\state\cabin.json" "%VAULT%\xinchao\cabin.json" >nul
+echo - ÎÄ¼şÒÑ¸´ÖÆµ½ %VAULT%\xinchao
+
 cd /d "%VAULT%"
-git add xinchao >nul 2>&1
-git commit -m "xinchao state backup" >nul 2>&1
-git push >nul 2>&1
-echo âœ“ å°å…‹çš„å¿ƒå·²å¤‡ä»½ (%date% %time%)
+rem ÕâĞ© JSON Ô­Ñù±£´æ,²»×ö»»ĞĞ×ª»»,Ê¡µÃÃ¿´Î¶¼Ë¢Ò»ÆÁ CRLF ¾¯¸æ
+git config core.autocrlf false
+git add xinchao
+if errorlevel 1 (
+  echo ! git add Ê§°Ü
+  pause
+  exit /b 1
+)
+git diff --cached --quiet
+if errorlevel 1 (
+  git -c user.name="xinchao-backup" -c user.email="xinchao-backup@jiake.local" commit -q -m "xinchao state backup %date% %time%"
+  if errorlevel 1 (
+    echo ! git commit Ê§°Ü
+    pause
+    exit /b 1
+  )
+  echo - ÒÑÌá½»
+) else (
+  echo - ºÍÉÏ´Î±¸·İÒ»Ñù,Ã»ÓĞĞÂÄÚÈİ
+)
+echo - ÕıÔÚÍÆËÍµ½ GitHub...
+git push
+if errorlevel 1 (
+  echo ! git push Ê§°Ü¡£¶à°ëÊÇ GitHub µÇÂ¼¹ıÆÚ,ÖØĞÂ git clone Ò»´Î jiake-memory »áÖØĞÂµÇÂ¼
+  pause
+  exit /b 1
+)
+echo OK Ğ¡¿ËµÄĞÄÒÑ±¸·İ %date% %time%

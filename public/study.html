@@ -128,6 +128,7 @@ body:not(.at-home) #sHead{display:none}
 .rinfo{flex:1;min-width:0}
 .rinfo .rt{font-family:var(--serif);font-size:18px;font-weight:600;margin-bottom:3px}
 .rinfo .stats{margin-bottom:0}
+.rinfo .stime{font-size:12px;color:var(--muted,#9a8f88);margin-top:3px}
 .mbtns{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:6px}
 .mbtns button{height:44px;border-radius:14px;border:none;background:var(--card);box-shadow:var(--shadow);font-size:13px;color:var(--text);font-family:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .mbtns button:active{transform:scale(.96)}
@@ -148,7 +149,7 @@ body:not(.at-home) #sHead{display:none}
   <div id="vHome">
     <div class="ringcard">
       <div class="ring" id="ring"><span id="ringTxt">0/0</span></div>
-      <div class="rinfo"><div class="rt" id="ringTitle">今天的词</div><div class="stats" id="stats"></div></div>
+      <div class="rinfo"><div class="rt" id="ringTitle">今天的词</div><div class="stats" id="stats"></div><div class="stime" id="sTime"></div></div>
     </div>
     <div class="mbtns">
       <button onclick="openBook()">生词本</button>
@@ -589,6 +590,32 @@ document.getElementById('talkInput').addEventListener('keydown',e=>{if(e.key==='
 
 // ── 开门 ──
 setLang(lang);
+// ── 学习时长: 页面亮着、最近 90 秒内她点过/滑过/打过字才算在学,每分钟报给家里一次 ──
+let stSrv=0,stPend=0,stLastAct=Date.now();
+['pointerdown','keydown','touchstart','scroll','input'].forEach(ev=>addEventListener(ev,()=>{stLastAct=Date.now()},{passive:true,capture:true}));
+function renderStudyTime(){
+  const m=Math.floor((stSrv+stPend)/60);
+  document.getElementById('sTime').textContent=m>0?'今天学了 '+m+' 分钟':'今天还没开始计时';
+}
+async function flushStudyTime(keepalive){
+  const sec=Math.round(stPend);
+  if(sec<5)return;
+  stPend-=sec;
+  try{
+    const r=await fetch('/api/study/time',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({seconds:sec}),keepalive:!!keepalive});
+    const d=await r.json();
+    if(d&&d.ok){stSrv=d.todaySeconds||stSrv+sec}else{stPend+=sec}
+  }catch(e){stPend+=sec}
+  renderStudyTime();
+}
+setInterval(()=>{
+  if(document.visibilityState==='visible'&&Date.now()-stLastAct<90e3){stPend+=5;renderStudyTime()}
+},5000);
+setInterval(()=>{if(stPend>=60)flushStudyTime()},20000);
+addEventListener('pagehide',()=>flushStudyTime(true));
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')flushStudyTime(true)});
+fetch('/api/study/time').then(r=>r.json()).then(d=>{if(d&&d.ok){stSrv=d.todaySeconds||0;renderStudyTime()}}).catch(()=>{});
+renderStudyTime();
 </script>
 </body>
 </html>
