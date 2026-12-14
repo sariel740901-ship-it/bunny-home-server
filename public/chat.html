@@ -10,7 +10,7 @@
 <title>Bunny Home</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,400;0,500;0,600;1,400&family=Parisienne&display=swap" rel="stylesheet">
 <style>
 :root{
   --bg:#F7F3EC;--bg2:#F1EBE1;--card:#FFFDF9;--text:#2F2A24;--muted:#736A60;--border:#E8E0D3;
@@ -382,6 +382,55 @@ body.hide-os .os{display:none}
 </style>
 </head>
 <body>
+<!-- ═══ 开屏: 粉蓝金的光点聚成一颗转动的心, 下面浮出手写的 bunny。每次打开放一次, 点一下就跳过 ═══ -->
+<style>
+#splash{position:fixed;inset:0;z-index:9999;background:radial-gradient(120% 80% at 50% 45%,#221a2e 0%,#141019 50%,#0B0A10 100%);transition:opacity .7s ease}
+#splash.gone{opacity:0;pointer-events:none}
+#splash canvas{position:absolute;inset:0;width:100%;height:100%}
+#splash .sw{position:absolute;left:0;right:0;top:63%;text-align:center}
+#splash .en{display:inline-block;font-family:Parisienne,'Snell Roundhand',cursive;font-size:56px;line-height:1.1;padding:0 8px;background:linear-gradient(100deg,#F0A0AC 0%,#F6D7A3 45%,#96AFEB 90%);background-size:220% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 0 14px rgba(242,212,155,.35));animation:splashShine 3.2s ease-in-out infinite alternate}
+#splash .en span{display:inline-block;opacity:0;transform:translateY(6px);transition:opacity .5s ease,transform .5s ease}
+#splash.on .en span{opacity:1;transform:none}
+#splash .sl{width:0;height:1px;margin:12px auto 0;background:linear-gradient(90deg,transparent,rgba(242,212,155,.8),transparent);transition:width 1.2s ease .3s}
+#splash.on .sl{width:120px}
+@keyframes splashShine{from{background-position:0 0}to{background-position:100% 0}}
+@media(prefers-reduced-motion:reduce){#splash,#splash .en span,#splash .sl{transition:none}#splash .en{animation:none}}
+</style>
+<div id="splash" class="gone" aria-hidden="true"><canvas></canvas><div class="sw"><div class="en"><span>b</span><span>u</span><span>n</span><span>n</span><span>y</span></div><div class="sl"></div></div></div>
+<script>
+(function(){
+  const sp=document.getElementById('splash');
+  let seen=false;try{seen=sessionStorage.getItem('bunny_splash')==='1';sessionStorage.setItem('bunny_splash','1')}catch(e){}
+  if(seen){sp.remove();return}
+  sp.classList.remove('gone');
+  const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const cv=sp.querySelector('canvas'),x=cv.getContext('2d');
+  const d=Math.min(2,devicePixelRatio||1),w=innerWidth,h=innerHeight;cv.width=w*d;cv.height=h*d;x.setTransform(d,0,0,d,0,0);
+  [...sp.querySelectorAll('.en span')].forEach((s,i)=>s.style.transitionDelay=(.15+i*.09)+'s');
+  const COL={her:[240,160,172],his:[150,175,235],us:[242,212,155],w:[255,244,228]},SP={};
+  for(const k in COL){const c=COL[k],e=document.createElement('canvas');e.width=e.height=64;const g=e.getContext('2d'),r=g.createRadialGradient(32,32,0,32,32,32);
+    const m=c.map(v=>Math.round(v+(255-v)*.55));r.addColorStop(0,'rgba('+m+',1)');r.addColorStop(.13,'rgba('+c+',.95)');r.addColorStop(.32,'rgba('+c+',.28)');r.addColorStop(1,'rgba('+c+',0)');g.fillStyle=r;g.fillRect(0,0,64,64);SP[k]=e}
+  let s=1214;const rnd=()=>{s|=0;s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
+  const ease=t=>t<0?0:t>1?1:1-Math.pow(1-t,3),io=t=>t<0?0:t>1?1:t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;
+  const P=[];for(let i=0;i<1100;i++){const t=rnd()*6.2832,f=i<700?1:Math.sqrt(rnd())*.92;
+    const hx=16*Math.pow(Math.sin(t),3),hy=-(13*Math.cos(t)-5*Math.cos(2*t)-2*Math.cos(3*t)-Math.cos(4*t));
+    const k=hx<-1?'her':hx>1?'his':'us',kk=rnd()<.16?'us':rnd()<.06?'w':k;
+    P.push({tx:hx/17*f,ty:hy/17*f+.08,tz:(rnd()-.5)*.25*(1.1-f),sx:(rnd()-.5)*3,sy:(rnd()-.5)*4,sz:(rnd()-.5)*2,s0:.5+rnd()*1.3,a:.4+rnd()*.6,k:kk,d:rnd()*.5,tw:2+rnd()*3,ph:rnd()*6.28})}
+  const cx=w/2,cy=h*.42,S=Math.min(w,h)*.34;let t0=null,raf=0,over=false;
+  function end(){if(over)return;over=true;cancelAnimationFrame(raf);sp.classList.add('gone');setTimeout(()=>sp.remove(),800)}
+  function f(now){if(t0===null)t0=now;const T=(now-t0)/1000;x.clearRect(0,0,w,h);x.globalCompositeOperation='lighter';
+    const rot=Math.sin(T*.9)*.5,cr=Math.cos(rot),sr=Math.sin(rot),beat=(T>1.7&&T<2.6)?1+.04*Math.max(0,Math.sin((T-1.7)*7)):1;
+    for(const p of P){const g=RM?1:io((T-.1-p.d)/1.5),X=p.sx+(p.tx-p.sx)*g,Y=p.sy+(p.ty-p.sy)*g,Z=p.sz+(p.tz-p.sz)*g;
+      const x1=X*cr-Z*sr,z1=X*sr+Z*cr,k=3/(3+z1),px=cx+x1*S*k*beat,py=cy+Y*S*k*beat;
+      const z=p.s0*k*(1.6+1.2*(1-g))*2;x.globalAlpha=p.a*(.6+.4*Math.sin(T*p.tw+p.ph))*Math.min(1,T*2);x.drawImage(SP[p.k],px-z,py-z,z*2,z*2)}
+    if(T>1.6){const b=ease((T-1.6)/.5)*(1-ease((T-2.1)/.9)),g2=x.createRadialGradient(cx,cy,0,cx,cy,S*1.4);g2.addColorStop(0,'rgba(242,212,155,'+(.28*b)+')');g2.addColorStop(1,'rgba(0,0,0,0)');x.globalAlpha=1;x.fillStyle=g2;x.fillRect(0,0,w,h)}
+    if(T>1.8)sp.classList.add('on');
+    if(T>(RM?2.4:4.2)){end();return}raf=requestAnimationFrame(f)}
+  raf=requestAnimationFrame(f);
+  sp.addEventListener('click',end);
+  setTimeout(end,6000); // 万一动画卡住, 最晚 6 秒也会让开
+})();
+</script>
 <div class="app" id="app">
   <header class="topbar" id="topbar">
     <button class="ibtn menu-btn" onclick="toggleSess()" aria-label="对话和房间"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></svg><span class="dot" id="mdot"></span></button>
@@ -389,7 +438,7 @@ body.hide-os .os{display:none}
     <button class="ibtn" onclick="newSession()" aria-label="新对话"><svg viewBox="0 0 24 24"><path d="M12 20h8"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
   </header>
   <main class="msgs" id="msgs">
-    <div class="empty" id="welcome"><svg viewBox="0 0 24 24"><path d="M12 3.5l2.1 5 5.4.4-4.1 3.6 1.2 5.3L12 15l-4.6 2.8 1.2-5.3-4.1-3.6 5.4-.4z"/></svg><span>嘉嘉在等你</span><svg viewBox="0 0 24 24"><path d="M12 20s-7-4.6-7-9.8C5 7.3 7 5.5 9.3 5.5c1.2 0 2.1.6 2.7 1.5.6-.9 1.5-1.5 2.7-1.5C17 5.5 19 7.3 19 10.2 19 15.4 12 20 12 20z"/></svg></div>
+    <div class="empty" id="welcome"></div>
   </main>
   <input type="file" id="chatImgInp" accept="image/*" style="display:none">
   <footer class="input" id="footer">
