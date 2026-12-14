@@ -1,0 +1,54 @@
+/* bunny 家 共用样式: 暖纸、陶玫、暮蓝
+   放在每页自己的 <style> 后面引入, 同名变量以这里为准。 */
+:root{
+  --bg:#F7F3EC;--bg2:#F1EBE1;--card:#FFFDF9;--text:#2F2A24;--muted:#736A60;--border:#E8E0D3;
+  --accent:#B35C4D;--accent-deep:#8E4536;--accent-tint:#F3E1DA;--chip:#EFE8DC;
+  --her:#E39AA2;--her-deep:#C9707C;--his:#5F76A6;--his-tint:#E3E9F4;--name:#5F76A6;
+  --good:#6F9468;--good-tint:#E3EDE0;--bad:#C0614F;
+  --dream-bg:#ECE5F4;--dream-border:transparent;--dream-text:#4E4766;
+  --serif:'Lora','Songti SC','Noto Serif SC',Georgia,serif;
+  --shadow:0 1px 2px rgba(80,60,40,.05),0 6px 18px rgba(80,60,40,.07);
+  --topbar:rgba(247,243,236,.86);
+  --radius:22px
+}
+@media(prefers-color-scheme:dark){:root{
+  --bg:#1C1A17;--bg2:#221F1B;--card:#26231F;--text:#EEE8DE;--muted:#A39A8D;--border:#36322C;
+  --accent:#D9806E;--accent-deep:#E89A89;--accent-tint:#3A2924;--chip:#302C27;
+  --his:#93A7D1;--his-tint:#2A2F3C;--name:#93A7D1;--good:#8FB386;--good-tint:#27302A;--bad:#E08A7A;
+  --dream-bg:#2C2836;--dream-text:#CFC6E2;
+  --shadow:0 1px 2px rgba(0,0,0,.3),0 6px 18px rgba(0,0,0,.28);
+  --topbar:rgba(28,26,23,.86)
+}}
+
+body{background:var(--bg);color:var(--text);-webkit-font-smoothing:antialiased}
+
+/* 顶栏: 去掉分割线, 标题用衬线大一点 */
+.topbar{border-bottom:none!important;background:var(--topbar)}
+.topbar h1{font-size:19px!important;font-weight:600!important;letter-spacing:.3px}
+.txt-btn{border-radius:999px}
+.txt-btn:hover{background:var(--chip)}
+
+/* 卡片: 无边框 + 暖阴影 + 大圆角 */
+.sec,.gcard,.bk-item,.wcard{border:none!important;border-radius:var(--radius)!important;box-shadow:var(--shadow)!important;background:var(--card)}
+.sec h2,.gcard .gt{font-weight:600}
+.note{border:none!important;border-radius:14px!important;background:var(--bg2)}
+.dream{border:none!important;border-radius:14px!important;background:var(--dream-bg)!important}
+
+/* 按钮: 胶囊 */
+.pill{border-radius:999px!important;border:none!important;background:var(--chip);padding:8px 15px}
+.pill.accent{background:var(--accent)!important;color:#fff}
+.seg{border-radius:999px!important}
+.seg button{border-radius:999px!important}
+
+/* 底部导航: 浮起来的毛玻璃胶囊 */
+body{padding-bottom:calc(92px + env(safe-area-inset-bottom))!important}
+.tabbar{left:12px!important;right:12px!important;bottom:calc(10px + env(safe-area-inset-bottom))!important;max-width:460px;margin:0 auto;
+  border:none!important;border-radius:999px;padding:7px 6px!important;height:62px;align-items:center;
+  background:var(--topbar)!important;backdrop-filter:blur(20px) saturate(1.3);-webkit-backdrop-filter:blur(20px) saturate(1.3);
+  box-shadow:0 1px 2px rgba(80,60,40,.06),0 10px 30px rgba(80,60,40,.14)}
+@media(prefers-color-scheme:dark){.tabbar{box-shadow:0 10px 30px rgba(0,0,0,.45)}}
+.tabbar a{letter-spacing:0!important;font-size:10.5px;height:48px;justify-content:center;border-radius:999px;transition:background .2s,color .2s}
+.tabbar a.on{color:var(--accent)!important;background:var(--accent-tint)}
+.tabbar a svg{width:22px!important;height:22px!important}
+.hintline{bottom:calc(84px + env(safe-area-inset-bottom))!important}
+.sheet{border-radius:22px 22px 0 0!important}

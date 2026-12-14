@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0,user-scalable=no,viewport-fit=cover">
-<meta name="theme-color" content="#faf9f5" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#262624" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#F7F3EC" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1C1A17" media="(prefers-color-scheme: dark)">
 <title>小屋</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -48,7 +48,7 @@ body{font-family:-apple-system,'PingFang SC','HarmonyOS Sans SC','MiSans',BlinkM
 .petal-wrap svg{max-width:300px;width:100%;height:auto}
 .pl-grid{fill:none;stroke:var(--border);stroke-width:1}
 .pl-axis{stroke:var(--border);stroke-width:.6;opacity:.6}
-.pl-shape{fill:color-mix(in srgb,#e898a4 30%,transparent);stroke:#d97f8e;stroke-width:1.6;stroke-linejoin:round}
+.pl-shape{fill:color-mix(in srgb,#E39AA2 32%,transparent);stroke:#C9707C;stroke-width:1.6;stroke-linejoin:round}
 .pl-dot{fill:#d97f8e}
 .pl-label{font-size:9.5px;fill:var(--muted)}
 .pl-label.hot{fill:#d97f8e;font-weight:600}
@@ -108,6 +108,7 @@ body{font-family:-apple-system,'PingFang SC','HarmonyOS Sans SC','MiSans',BlinkM
 .tabbar a .dot{position:absolute;top:-1px;right:calc(50% - 16px);width:8px;height:8px;border-radius:50%;background:#e0524d;display:none}
 .tabbar a .dot.show{display:block}
 </style>
+<link rel="stylesheet" href="/theme.css">
 </head>
 <body>
 <header class="topbar"><h1>他的小屋</h1></header>
@@ -154,6 +155,7 @@ body{font-family:-apple-system,'PingFang SC','HarmonyOS Sans SC','MiSans',BlinkM
   <a href="/moments.html"><svg viewBox="0 0 24 24"><path d="M12 21v-8"/><path d="M12 13c0-4 3-6.5 7.5-6.5 0 4.5-3 6.5-7.5 6.5z"/><path d="M12 13c0-3-2.2-5-5.8-5 0 3.4 2.2 5 5.8 5z"/></svg>动态<span class="dot" id="mdot"></span></a>
   <a class="on" href="/house.html"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7"/><path d="M6 9.5V19h12V9.5"/><path d="M10 19v-5h4v5"/></svg>小屋</a>
   <a href="/games.html"><svg viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="9" rx="4.5"/><path d="M8 10.8v3.4M6.3 12.5h3.4"/><path d="M15.6 11.3h.01M18 13.6h.01"/></svg>游戏</a>
+  <a href="/study.html"><svg viewBox="0 0 24 24"><path d="M3.5 5.5c2.8-1 5.6-.8 8.5 1v13c-2.9-1.8-5.7-2-8.5-1z"/><path d="M20.5 5.5c-2.8-1-5.6-.8-8.5 1v13c2.9-1.8 5.7-2 8.5-1z"/></svg>自习</a>
 </nav>
 
 <script>

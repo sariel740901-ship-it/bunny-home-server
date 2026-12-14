@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0,user-scalable=no,viewport-fit=cover">
-<meta name="theme-color" content="#faf9f5" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#262624" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#F7F3EC" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1C1A17" media="(prefers-color-scheme: dark)">
 <title>和他玩</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -195,6 +195,7 @@ body{padding-bottom:calc(66px + env(safe-area-inset-bottom))}
 .tabbar a .dot{position:absolute;top:-1px;right:calc(50% - 16px);width:8px;height:8px;border-radius:50%;background:#e0524d;display:none}
 .tabbar a .dot.show{display:block}
 </style>
+<link rel="stylesheet" href="/theme.css">
 </head>
 <body>
 <header class="topbar">
@@ -378,6 +379,7 @@ body{padding-bottom:calc(66px + env(safe-area-inset-bottom))}
   <a href="/moments.html"><svg viewBox="0 0 24 24"><path d="M12 21v-8"/><path d="M12 13c0-4 3-6.5 7.5-6.5 0 4.5-3 6.5-7.5 6.5z"/><path d="M12 13c0-3-2.2-5-5.8-5 0 3.4 2.2 5 5.8 5z"/></svg>动态<span class="dot" id="mdot"></span></a>
   <a href="/house.html"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7"/><path d="M6 9.5V19h12V9.5"/><path d="M10 19v-5h4v5"/></svg>小屋</a>
   <a class="on" href="/games.html"><svg viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="9" rx="4.5"/><path d="M8 10.8v3.4M6.3 12.5h3.4"/><path d="M15.6 11.3h.01M18 13.6h.01"/></svg>游戏</a>
+  <a href="/study.html"><svg viewBox="0 0 24 24"><path d="M3.5 5.5c2.8-1 5.6-.8 8.5 1v13c-2.9-1.8-5.7-2-8.5-1z"/><path d="M20.5 5.5c-2.8-1-5.6-.8-8.5 1v13c2.9-1.8 5.7-2 8.5-1z"/></svg>自习</a>
 </nav>
 
 <script src="/xiangqi-core.js"></script>
@@ -917,7 +919,7 @@ function goDraw(){
     const g=gctx.createRadialGradient(x-rad/3,y-rad/3,rad/5,x,y,rad);
     if(gob[i]==='X'){g.addColorStop(0,'#555');g.addColorStop(1,'#111')}else{g.addColorStop(0,'#fff');g.addColorStop(1,'#cfcabb')}
     gctx.beginPath();gctx.arc(x,y,rad,0,7);gctx.fillStyle=g;gctx.fill();
-    if(i===goLast){gctx.beginPath();gctx.arc(x,y,rad*0.32,0,7);gctx.strokeStyle='#d97757';gctx.lineWidth=2;gctx.stroke()}
+    if(i===goLast){gctx.beginPath();gctx.arc(x,y,rad*0.32,0,7);gctx.strokeStyle='#B35C4D';gctx.lineWidth=2;gctx.stroke()}
   }
   if(goKo>=0){const r=(goKo/n)|0,c=goKo%n;gctx.strokeStyle='rgba(217,119,87,.75)';gctx.lineWidth=1.5;gctx.strokeRect((c+1)*cell-cell*0.28,(r+1)*cell-cell*0.28,cell*0.56,cell*0.56)}
 }
