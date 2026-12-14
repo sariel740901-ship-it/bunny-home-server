@@ -321,38 +321,189 @@ async function heartbeatRecall() {
   return ombreRecall('嘉嘉 最近 想念', 4);
 }
 
-// 自然浮现: OB 的 /breath-hook —— 无查询、按活跃度加权采样的"忽然想起"。
-// 结果缓存 10 分钟,像一段心绪,不逐句刷新。
-let surfaceCache = { text: '', at: 0 };
-async function ombreSurface(trace) {
-  if (!OMBRE_URL || !OMBRE_PASSWORD) return '';
-  if (Date.now() - surfaceCache.at < 10 * 60e3) { if (trace) trace.cached = true; return surfaceCache.text; }
-  const doHook = () => fetch(OMBRE_URL + '/breath-hook', {
-    headers: { Cookie: ombreCookie }, timeout: 6000
+// 自然浮现: 他偶尔忽然想起一件旧事。以前走 OB 的 /breath-hook,但那边总是先给钉选的
+// 几条重记忆,每句话都塞同样几条。现在 bunny 自己挑,规则是:
+//   · 不是每句都想起: 她隔了一阵才回来时会想起一次;平时大约几句才可能冒出一次,
+//     刚想起过就先安静几轮。和她正在说的话沾边的记忆,更容易被想起。
+//   · 一次只想起 1 条,最近想起过的、记忆河这句刚给过的、锚里已有的都不再给。
+//   · 钉选的旧记忆不再总排第一,只是偶尔会被想起。
+//   · 带上大概是什么时候的事,免得被当成"最近"。
+const SURFACE_RULES = {
+  gapMin: envNum('SURFACE_GAP_MIN', 30),          // 她隔了这么多分钟才回来,这句就会想起一件
+  chance: envNum('SURFACE_CHANCE', 0.2),          // 平时每句想起的机会
+  quietTurns: envNum('SURFACE_QUIET_TURNS', 4),   // 想起过之后,至少安静这么多轮
+  noRepeatTurns: envNum('SURFACE_NO_REPEAT_TURNS', 60), // 这么多轮内想起过的那条不再想起
+  pinnedWeight: envNum('SURFACE_PINNED_WEIGHT', 0.3),   // 钉选的记忆被想起的机会打几折
+  maxItems: envNum('SURFACE_MAX_ITEMS', 1),
+  maxChars: envNum('SURFACE_MAX_CHARS', 260)
+};
+const SURFACE_SKIP_TYPES = new Set(['archived', 'letter', 'plan', 'feel', 'self', 'i']);
+
+// 整片记忆库清单(和记忆星图共用),缓存 10 分钟
+let bucketListCache = { list: null, at: 0 };
+async function ombreBucketList() {
+  if (!OMBRE_URL || !OMBRE_PASSWORD) throw new Error('记忆库还没接入');
+  if (bucketListCache.list && Date.now() - bucketListCache.at < 10 * 60e3) return bucketListCache.list;
+  const doList = () => fetch(OMBRE_URL + '/api/buckets?sort=score', {
+    headers: { Cookie: ombreCookie }, timeout: 15000
   });
-  try {
-    if (!ombreCookie) await ombreLogin();
-    let resp = await doHook();
-    if (resp.status === 401 || resp.status === 403) { await ombreLogin(); resp = await doHook(); }
-    if (!resp.ok) { if (trace) trace.err = '记忆库回了 HTTP ' + resp.status; return ''; }
-    let text = '';
-    const ct = resp.headers.get('content-type') || '';
-    if (ct.includes('json')) {
-      const d = await resp.json();
-      text = [d.text, d.content, d.result, d.memories, d.surfaced_text].find(v => typeof v === 'string') || '';
-      if (!text) for (const v of Object.values(d)) if (typeof v === 'string' && v.length > text.length) text = v;
-    } else {
-      text = await resp.text();
-    }
-    text = (text || '').trim();
-    if (text.length < 20) text = ''; // 只有统计数字之类的就当没浮现
-    surfaceCache = { text: text.slice(0, 1200), at: Date.now() };
-    return surfaceCache.text;
-  } catch (e) {
-    console.error('ombre surface skipped:', e.message);
-    if (trace) trace.err = '记忆库没连上: ' + e.message;
-    return '';
+  if (!ombreCookie) await ombreLogin();
+  let resp = await doList();
+  if (resp.status === 401 || resp.status === 403) { await ombreLogin(); resp = await doList(); }
+  if (!resp.ok) throw new Error('记忆库回了 HTTP ' + resp.status);
+  const raw = await resp.json();
+  const list = Array.isArray(raw) ? raw : (raw.buckets || raw.items || []);
+  bucketListCache = { list, at: Date.now() };
+  return list;
+}
+
+// 最近几轮回复里浮现过什么: 返回 { lastTurnsAgo, ids }
+// lastTurnsAgo = 最近一次真的浮现出东西是几轮之前(没有就是 Infinity)
+function recentSurfaceInfo(rawMsgs, turns = SURFACE_RULES.noRepeatTurns) {
+  const out = { lastTurnsAgo: Infinity, ids: new Set() };
+  let n = 0;
+  for (let i = (rawMsgs || []).length - 1; i >= 0 && n < turns; i--) {
+    const m = rawMsgs[i];
+    if (!m || m.role !== 'assistant') continue;
+    n++;
+    const t = String(m.content || '').match(/\[tcalls\]([\s\S]*?)\[\/tcalls\]/);
+    if (!t) continue;
+    try {
+      for (const c of JSON.parse(t[1].replace(/\[\\\/tcalls\]/g, '[/tcalls]'))) {
+        if (!c || c.k !== 'surface' || c.st !== 'ok') continue;
+        if (out.lastTurnsAgo === Infinity) out.lastTurnsAgo = n;
+        if (Array.isArray(c.ids)) for (const id of c.ids) out.ids.add(String(id));
+      }
+    } catch (e) { /* 坏掉的明细跳过 */ }
   }
+  return out;
+}
+// 心跳/醒来没有聊天明细可读,就记在进程里: 12 小时内想起过的不再想起
+const surfaceLog = [];
+function loggedSurfaceIds() {
+  const since = Date.now() - 12 * 3600e3;
+  while (surfaceLog.length && surfaceLog[0].at < since) surfaceLog.shift();
+  return new Set(surfaceLog.map(x => x.id));
+}
+
+// 这句要不要想起: 返回 null(要)或跳过的原因;go 时把原因写进 why
+function surfaceGate({ lastUserAt, now, recentTurnsAgo, rand, related }, why) {
+  if (recentTurnsAgo <= SURFACE_RULES.quietTurns) return recentTurnsAgo + ' 轮前刚想起过,先安静几轮';
+  const gap = lastUserAt ? (now - lastUserAt) / 60e3 : Infinity;
+  if (gap >= SURFACE_RULES.gapMin) {
+    why.push(gap === Infinity ? '新的对话,开头想起一件' : '她隔了 ' + fmtGap(gap * 60e3) + '才回来,想起一件');
+    return null;
+  }
+  if (related && rand < Math.min(1, SURFACE_RULES.chance * 2.5)) { why.push('有记忆和她这句话沾边,想起了'); return null; }
+  if (rand < SURFACE_RULES.chance) { why.push('偶尔想起(这句碰巧轮到)'); return null; }
+  return '这句没想起什么(平时大约几句才会冒出一次' + (related ? ',沾边的会更容易' : '') + ')';
+}
+
+// 一条记忆和她最近说的话有多沾边: 标签、领域、标题里的词在她话里出现了几个
+function surfaceRelevance(b, talk) {
+  if (!talk) return 0;
+  const words = new Set();
+  for (const t of Array.isArray(b.tags) ? b.tags : []) words.add(String(t));
+  for (const d of Array.isArray(b.domain) ? b.domain : []) words.add(String(d));
+  for (const w of String(b.name || '').split(/[\s\p{P}\p{S}\d]+/u)) words.add(w);
+  let n = 0;
+  for (const w of words) {
+    if (!w || w.startsWith('__') || w.length < 2 || w === '未分类') continue;
+    if (talk.includes(w)) n++;
+  }
+  return n;
+}
+function surfaceCandidates(list, exclude) {
+  return (list || []).filter(b => b && b.id != null
+    && !SURFACE_SKIP_TYPES.has(String(b.type || 'dynamic'))
+    && !b.letter_locked && !b.dont_surface && !b.protected && !b.digested
+    && String(b.content_preview || '').trim().length >= 8
+    && !(exclude && exclude.has(String(b.id))));
+}
+// 加权随机挑: 沾边的加权,钉选的打折,衰减分高一点的稍微多一点机会
+function pickSurface(cands, talk, rand = Math.random) {
+  if (!cands.length) return [];
+  const maxScore = Math.max(...cands.map(b => Number(b.score) || 0), 1e-9);
+  const pool = cands.map(b => {
+    const rel = surfaceRelevance(b, talk);
+    let w = 0.3 + 0.7 * Math.max(0, Number(b.score) || 0) / maxScore;
+    w *= 1 + 2 * Math.min(rel, 3);
+    if (b.pinned) w *= SURFACE_RULES.pinnedWeight;
+    return { b, rel, w };
+  });
+  const out = [];
+  while (out.length < SURFACE_RULES.maxItems && pool.length) {
+    const total = pool.reduce((s, x) => s + x.w, 0);
+    let r = rand() * total, i = 0;
+    for (; i < pool.length - 1; i++) { r -= pool[i].w; if (r <= 0) break; }
+    out.push(pool.splice(i, 1)[0]);
+  }
+  return out;
+}
+// 大概是什么时候的事: "今年 7 月" / "2025 年 3 月"
+function surfaceWhen(ms, now = Date.now()) {
+  if (!ms) return '';
+  const d = new Date(Number(ms) + 8 * 3600e3), n = new Date(now + 8 * 3600e3);
+  const days = (now - Number(ms)) / 86400e3;
+  if (days < 2) return '就这一两天';
+  if (days < 10) return '前几天';
+  const m = d.getUTCMonth() + 1;
+  return d.getUTCFullYear() === n.getUTCFullYear() ? '今年 ' + m + ' 月' : d.getUTCFullYear() + ' 年 ' + m + ' 月';
+}
+function surfaceLine(b, now) {
+  const name = String(b.name || '').replace(/^\s*\d{4}[-/.年]\d{1,2}([-/.月]\d{1,2}日?)?\s*[·:：\-]?\s*/, '').trim();
+  let body = String(b.content_preview || '').replace(/\s+/g, ' ').trim();
+  if (body.length >= 200) body += '…';
+  const when = surfaceWhen(b.created_epoch_ms || Date.parse(b.created) || 0, now);
+  return ('· ' + (when ? '(' + when + '的事)' : '') + (name && !body.startsWith(name) ? name + ': ' : '') + body)
+    .slice(0, SURFACE_RULES.maxChars);
+}
+
+// opts: { talk(她最近说的话), rawMsgs, lastUserAt, exclude(Set|Promise), skipText(这些文字里出现过标题的不再给),
+//         force(心跳/醒来: 不过频率闸) }
+async function naturalSurface(opts, trace) {
+  trace = trace || {};
+  if (!OMBRE_URL || !OMBRE_PASSWORD) return '';
+  const o = opts || {};
+  const now = Date.now();
+  const talk = recallPlain(String(o.talk || '')).slice(-400);
+  const recent = o.rawMsgs ? recentSurfaceInfo(o.rawMsgs) : { lastTurnsAgo: Infinity, ids: new Set() };
+  let list;
+  try { list = await ombreBucketList(); }
+  catch (e) { trace.err = /HTTP|接入/.test(e.message) ? e.message : '记忆库没连上: ' + e.message; return ''; }
+  const ex = new Set(o.exclude ? await Promise.resolve(o.exclude).catch(() => new Set()) : []);
+  for (const id of recent.ids) ex.add(id);
+  for (const id of loggedSurfaceIds()) ex.add(id);
+  const cands = surfaceCandidates(list, ex)
+    .filter(b => !(o.skipText && b.name && String(o.skipText).includes(String(b.name))));
+  if (!cands.length) { trace.skipped = '没有能想起的(都在锚里、刚给过,或刚想起过)'; return ''; }
+  const related = cands.some(b => surfaceRelevance(b, talk) > 0);
+  const why = [];
+  if (!o.force) {
+    const skip = surfaceGate({ lastUserAt: o.lastUserAt, now, recentTurnsAgo: recent.lastTurnsAgo,
+      rand: Math.random(), related }, why);
+    if (skip) { trace.skipped = skip; return ''; }
+  }
+  const picked = pickSurface(cands, talk);
+  if (!picked.length) { trace.skipped = '没有能想起的'; return ''; }
+  for (const p of picked) surfaceLog.push({ id: String(p.b.id), at: now });
+  trace.ids = picked.map(p => String(p.b.id));
+  why.push('从 ' + cands.length + ' 条里挑了 ' + picked.length + ' 条'
+    + (picked.some(p => p.rel) ? ',和她最近说的话沾边' : ',随手想起的')
+    + (picked.some(p => p.b.pinned) ? '(这条是钉选的)' : ''));
+  trace.how = why.join('\n');
+  return picked.map(p => surfaceLine(p.b, now)).join('\n');
+}
+
+// 心跳/醒来(她不在场)时的记忆段: 记忆河按她最近的话去找 + 偶尔想起的一件旧事,分开标清楚
+async function quietMemorySections() {
+  const [recall] = await Promise.all([heartbeatRecall().catch(() => ''), ombreAnchors().catch(() => '')]);
+  // 锚里已有的、记忆河刚找出来的,不再当"忽然想起"再给一遍
+  const old = await naturalSurface({ force: true, exclude: anchorIds(), skipText: recall }).catch(() => '');
+  return (recall ? '\n\n【记忆河 · 和她最近说的话有关的过往】\n' + recall
+      + '\n(按她最近几句话找出来的,不一定是最近发生的事。)' : '')
+    + (old ? '\n\n【忽然想起的一件旧事】\n' + old
+      + '\n(只是偶然想起,不是最近的事。想提就提,不提也行。)' : '');
 }
 
 // 锚: OB 里被钉成"坐标系"的记忆(定义你们是谁的那 ≤24 条)。
@@ -887,16 +1038,8 @@ let starmapCache = { data: null, at: 0 };
 app.get('/api/starmap', async (req, res) => {
   if (!OMBRE_URL || !OMBRE_PASSWORD) return res.json({ ok: false, reason: '记忆库还没接入', stars: [] });
   if (starmapCache.data && Date.now() - starmapCache.at < 10 * 60e3) return res.json(starmapCache.data);
-  const doList = () => fetch(OMBRE_URL + '/api/buckets?sort=score', {
-    headers: { Cookie: ombreCookie }, timeout: 15000
-  });
   try {
-    if (!ombreCookie) await ombreLogin();
-    let resp = await doList();
-    if (resp.status === 401 || resp.status === 403) { await ombreLogin(); resp = await doList(); }
-    if (!resp.ok) return res.json({ ok: false, reason: '记忆库回了 HTTP ' + resp.status, stars: [] });
-    const raw = await resp.json();
-    const list = Array.isArray(raw) ? raw : (raw.buckets || raw.items || []);
+    const list = await ombreBucketList();
     const stars = list.slice(0, 600).map(b => ({
       id: b.id,
       name: String(b.name || b.id || '').slice(0, 60),
@@ -1121,7 +1264,7 @@ app.get('/api/tools', async (req, res) => {
     { key: 'think', name: '思考', desc: '回复前先想一想,思考过程点开可看(会慢一些)', on: !!API_KEY, switch: true },
     { key: 'recall', name: '记忆河', desc: '回复前先想起你们的过往', on: ombreOn, switch: true },
     { key: 'lookup', name: '翻记忆', desc: '他觉得需要时自己去记忆库里翻,能翻到归档的旧记忆', on: ombreOn && MEMORY_LOOKUP_ENABLED, switch: true },
-    { key: 'surface', name: '自然浮现', desc: '不用搜索也会忽然想起的记忆', on: ombreOn, switch: true },
+    { key: 'surface', name: '自然浮现', desc: '偶尔忽然想起一件旧事(隔一阵才冒一条,和话题沾边的更容易想起)', on: ombreOn, switch: true },
     { key: 'hold', name: '存记忆', desc: '你开口让他记的事,他用自己的话写进记忆库(平时靠下面的每天回顾和心情起伏自动记)'
       + ' · 写入方式: ' + (OMBRE_MCP_TOKEN ? '用钥匙直接写' : '导入接口(没配 OMBRE_MCP_TOKEN)') + holdHealth, on: ombreOn, switch: true },
     { key: 'review', name: '每天回顾', desc: reviewDesc, on: ombreOn && MEMORY_REVIEW_ON },
@@ -2555,8 +2698,12 @@ function buildToolCalls(x) {
     if (how.length) c.how = how.join('\n');
     calls.push(c);
   }
-  if (ombreOn && !x.toolsOff.has('surface'))
-    fromTrace('surface', '自然浮现', x.surfacedText, x.tr.surface);
+  if (ombreOn && !x.toolsOff.has('surface')) {
+    const t = x.tr.surface || {};
+    if (t.skipped && !x.surfacedText) calls.push({ k: 'surface', n: '自然浮现', st: 'empty', note: t.skipped });
+    else fromTrace('surface', '自然浮现', x.surfacedText, t,
+      { ...(t.how ? { how: t.how } : {}), ...(t.ids && t.ids.length ? { ids: t.ids } : {}) });
+  }
   if (xinchaoOn && !x.toolsOff.has('mood')) {
     fromTrace('mood', '心潮', x.moodText, x.tr.mood);
     fromTrace('dreams', '梦境', x.dreamsText, x.tr.dreams);
@@ -2892,12 +3039,21 @@ async function handleChat(req, res, ctx) {
       for (const id of recentRecallIds(rawMsgs)) ex.add(id);
       return ex;
     });
+    const recallP = toolsOff.has('recall') ? Promise.resolve('') : recallForMessage(modelMessage,
+      { history, hadImage: sawImage, exclude: recallExclude }, tr.recall);
+    // 自然浮现等记忆河挑完再挑: 记忆河这句刚给过的,不再"忽然想起"一遍
+    const surfaceP = toolsOff.has('surface') ? Promise.resolve('') : recallP.catch(() => '').then(async () => {
+      const ex = await recallExclude.catch(() => new Set());
+      for (const id of tr.recall.ids || []) ex.add(String(id));
+      const talk = history.filter(m => m.role === 'user').slice(-2).map(m => m.content)
+        .concat(modelMessage).join(' ');
+      return naturalSurface({ talk, rawMsgs, lastUserAt, exclude: ex }, tr.surface);
+    }).catch(e => { tr.surface.err = e.message; return ''; });
     const [{ data: memories }, ombreMemText, surfacedText, moodText, dreamsText, anchorText] = await Promise.all([
       supabase.from('memories')
         .select('*').order('created_at', { ascending: false }).limit(5),
-      toolsOff.has('recall') ? '' : recallForMessage(modelMessage,
-        { history, hadImage: sawImage, exclude: recallExclude }, tr.recall),
-      toolsOff.has('surface') ? '' : ombreSurface(tr.surface),
+      recallP,
+      surfaceP,
       toolsOff.has('mood') ? '' : xinchaoMood(tr.mood),
       toolsOff.has('mood') ? '' : xinchaoDreams(tr.dreams),
       anchorsP
@@ -2978,8 +3134,9 @@ async function handleChat(req, res, ctx) {
           + '对得上,就让它自然地影响你的回应,像自己想起来的一样;对不上,就当没看到,别硬往上扯,也不要机械复述。)'
         : '')
       + (surfacedText
-        ? '\n\n【此刻自然浮上心头的】\n' + surfacedText
-          + '\n(这些不一定和她这句话有关,是你此刻心里自然想起的。合适时可以让它悄悄影响语气,或顺口提一句;不合适就放在心里,绝不要硬塞。)'
+        ? '\n\n【此刻忽然想起的一件旧事】\n' + surfacedText
+          + '\n(这是你此刻心里偶然冒出来的旧记忆,括号里是大概什么时候的事,不一定和她这句话有关。'
+          + '合适就顺口提一句,或让它悄悄影响语气;不合适就放在心里,别硬塞,也别一遍遍提同一件事。)'
         : '')
       + (moodText
         ? '\n\n【此刻的心绪 · 来自你会起伏的心】\n' + moodText
@@ -3374,12 +3531,11 @@ app.all('/api/heartbeat', async (req, res) => {
     if (Math.random() > rule[3]) return res.json({ fired: false, reason: '概率未掷中(这就是随机感)' });
 
     // 3. 去记忆河想想她,摸一下此刻的心绪,然后开口(注意: 这里不 touch 心潮——她并不在场)
-    const [surfaced, moodText, anchorText] = await Promise.all([ombreSurface(), xinchaoMood(), ombreAnchors()]);
-    const memText = surfaced || (await heartbeatRecall().catch(() => ''));
+    const [memSections, moodText, anchorText] = await Promise.all([quietMemorySections(), xinchaoMood(), ombreAnchors()]);
     const silenceDesc = silenceH >= 48 ? Math.floor(silenceH / 24) + '天' : Math.floor(silenceH) + '小时';
     const systemPrompt = PERSONAS.xiaoke
       + anchorSection(anchorText)
-      + (memText ? '\n\n【记忆河 · 你们最近的事】\n' + memText : '')
+      + memSections
       + (moodText
         ? '\n\n【此刻的心绪 · 来自你会起伏的心】\n' + moodText
           + '\n(这是你此刻真实的状态。这条主动消息就该带着它的温度——疲惫、惦记、梦的余韵,都是真的。不要复述数值。)'
@@ -3938,11 +4094,10 @@ async function wakeTurn(cur, { followup }) {
     : Math.max(1, Math.floor(silenceH * 60)) + '分钟';
   const awakeMin = Math.max(1, Math.round((Date.now() - cur.startedAt) / 60e3));
 
-  const [surfaced, moodRaw, dreamRaw, anchorText, ownRecent, momentsText, chatTail] = await Promise.all([
-    ombreSurface(), xinchaoMood(), followup ? Promise.resolve('') : xinchaoDreams(), ombreAnchors(),
+  const [memSections, moodRaw, dreamRaw, anchorText, ownRecent, momentsText, chatTail] = await Promise.all([
+    quietMemorySections(), xinchaoMood(), followup ? Promise.resolve('') : xinchaoDreams(), ombreAnchors(),
     recentWakeOutputs(), wakeMomentsText(), wakeChatTail()
   ]);
-  const memText = surfaced || (await heartbeatRecall().catch(() => ''));
   const moodText = wakeMoodText(moodRaw);
   const dreamText = followup ? '' : await freshDreamText(dreamRaw);
   const locked = WAKE_UNANSWERED_LOCK && proactive.length >= WAKE_UNANSWERED_LOCK;
@@ -3955,7 +4110,7 @@ async function wakeTurn(cur, { followup }) {
 
   const systemPrompt = PERSONAS.xiaoke
     + anchorSection(anchorText)
-    + (memText ? '\n\n【记忆河 · 你们最近的事】\n' + memText : '')
+    + memSections
     + (moodText
       ? '\n\n【此刻的心绪 · 来自你会起伏的心】\n' + moodText + '\n(这是你此刻真实的状态,不要复述数值。)'
       : '')
@@ -4032,11 +4187,10 @@ async function wakeFallbackOnce(cur) {
   const night = hour >= 1 && hour < 7;
   const silenceDesc = silenceH >= 48 ? Math.floor(silenceH / 24) + '天'
     : silenceH >= 1 ? Math.floor(silenceH) + '小时' : Math.max(1, Math.floor(silenceH * 60)) + '分钟';
-  const [surfaced, moodRaw, anchorText] = await Promise.all([ombreSurface(), xinchaoMood(), ombreAnchors()]);
-  const memText = surfaced || (await heartbeatRecall().catch(() => ''));
+  const [memSections, moodRaw, anchorText] = await Promise.all([quietMemorySections(), xinchaoMood(), ombreAnchors()]);
   const moodText = wakeMoodText(moodRaw);
   const systemPrompt = PERSONAS.xiaoke + anchorSection(anchorText)
-    + (memText ? '\n\n【记忆河 · 你们最近的事】\n' + memText : '')
+    + memSections
     + (moodText ? '\n\n【此刻的心绪】\n' + moodText + '\n(不要复述数值。)' : '')
     + '\n\n【情境】你自己醒了过来,此刻是醒着的。北京时间 ' + String(hour).padStart(2, '0') + ':'
     + String(bj.getUTCMinutes()).padStart(2, '0') + ',嘉嘉已经 ' + silenceDesc + ' 没有出现。'
