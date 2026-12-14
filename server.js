@@ -704,32 +704,75 @@ async function xinchaoMood(trace) {
 }
 
 // 梦的完整内容: 走 /v1/state(同一把 SERVICE_TOKEN)拿 recentDreams 的正文。
-// 只取 48 小时内、最新 2 条、每条截断 —— 让他真的"记得昨晚的梦",而不是只剩余韵。
-let dreamCache = { text: '', at: 0 };
+// 以前每句都把最近的梦塞给他,他的思考里总在掂量"要不要提梦"。现在:
+//   · 平时不带梦。她聊到梦/睡觉/昨晚,或她隔了很久(默认 6 小时)才回来的第一句,才自动带上最近 48 小时的梦。
+//   · 另给他一个 dream_recall 工具,她问起、或他自己想起时,可以去翻最近做过的梦。
+let dreamListCache = { list: [], at: 0 };
+async function xinchaoDreamList(trace) {
+  if (!XINCHAO_URL || !XINCHAO_TOKEN) return [];
+  if (Date.now() - dreamListCache.at < 10 * 60e3) { if (trace) trace.cached = true; return dreamListCache.list; }
+  const resp = await fetch(XINCHAO_URL + '/v1/state',
+    { headers: { Authorization: 'Bearer ' + XINCHAO_TOKEN }, timeout: 6000 });
+  if (!resp.ok) throw new Error('心潮回了 HTTP ' + resp.status);
+  const d = await resp.json();
+  const list = (d.recentDreams || []).map(x => ({
+    at: Date.parse(x.createdAt || ''),
+    when: String(x.createdAt || '').replace('T', ' ').slice(5, 16),
+    body: String(x.dream || x.residue || '').replace(/\s+/g, ' ').trim()
+  })).filter(x => x.body);
+  dreamListCache = { list, at: Date.now() };
+  return list;
+}
 async function xinchaoDreams(trace) {
-  if (!XINCHAO_URL || !XINCHAO_TOKEN) return '';
-  if (Date.now() - dreamCache.at < 10 * 60e3) { if (trace) trace.cached = true; return dreamCache.text; }
   try {
-    const resp = await fetch(XINCHAO_URL + '/v1/state',
-      { headers: { Authorization: 'Bearer ' + XINCHAO_TOKEN }, timeout: 6000 });
-    if (!resp.ok) { if (trace) trace.err = '心潮回了 HTTP ' + resp.status; return ''; }
-    const d = await resp.json();
     const cutoff = Date.now() - 48 * 3600e3;
-    const dreams = (d.recentDreams || [])
-      .filter(x => { const t = Date.parse(x.createdAt || ''); return Number.isFinite(t) && t >= cutoff; })
+    const dreams = (await xinchaoDreamList(trace))
+      .filter(x => Number.isFinite(x.at) && x.at >= cutoff)
       .slice(-2)
-      .map(x => {
-        const when = String(x.createdAt || '').replace('T', ' ').slice(5, 16);
-        const body = String(x.dream || x.residue || '').replace(/\s+/g, ' ').trim().slice(0, 600);
-        return body ? when + '｜' + body : '';
-      })
-      .filter(Boolean);
-    dreamCache = { text: dreams.join('\n').slice(0, 1400), at: Date.now() };
-    return dreamCache.text;
+      .map(x => x.when + '｜' + x.body.slice(0, 600));
+    return dreams.join('\n').slice(0, 1400);
   } catch (e) {
     console.error('xinchao dreams skipped:', e.message);
-    if (trace) trace.err = '心潮没连上: ' + e.message;
+    if (trace) trace.err = /HTTP/.test(e.message) ? e.message : '心潮没连上: ' + e.message;
     return '';
+  }
+}
+// 这句要不要自动带上梦: 返回带上的理由,不带就返回 ''
+const DREAM_GAP_HOURS = envNum('DREAM_GAP_HOURS', 6);
+const DREAM_TALK_RE = /梦|睡|昨晚|昨夜|醒来|醒了|失眠|熬夜|dream|sleep|nightmare/i;
+function dreamWhy(message, lastUserAt, now = Date.now()) {
+  if (DREAM_TALK_RE.test(String(message || ''))) return '她聊到了梦或睡觉';
+  if (!lastUserAt || now - lastUserAt >= DREAM_GAP_HOURS * 3600e3) return '她隔了很久才回来';
+  return '';
+}
+const DREAM_TOOL = {
+  type: 'function',
+  function: {
+    name: 'dream_recall',
+    description: '翻你最近睡着时做过的梦。她问起你的梦、或者你自己忽然想起某个梦想确认时再用;平常聊天不用。',
+    parameters: {
+      type: 'object',
+      properties: {
+        about: { type: 'string', description: '可选: 想找哪个梦,比如梦里的人、地方、东西;不填就是最近几个' }
+      }
+    }
+  }
+};
+async function dreamLookup(args, t) {
+  const about = String((args && args.about) || '').trim().slice(0, 60);
+  t.q = about || '最近做过的梦';
+  try {
+    let list = (await xinchaoDreamList()).slice().reverse();
+    if (about) {
+      const words = about.split(/[\s,，、。]+/).filter(w => w.length >= 1);
+      const hit = list.filter(x => words.some(w => x.body.includes(w)));
+      if (hit.length) list = hit;
+    }
+    const out = list.slice(0, 3).map(x => x.when + '｜' + x.body.slice(0, 600)).join('\n');
+    return out || '(最近没做梦)';
+  } catch (e) {
+    t.err = /HTTP/.test(e.message) ? e.message : '心潮没连上: ' + e.message;
+    return '(这会儿想不起梦)';
   }
 }
 
@@ -1268,7 +1311,7 @@ app.get('/api/tools', async (req, res) => {
     { key: 'hold', name: '存记忆', desc: '你开口让他记的事,他用自己的话写进记忆库(平时靠下面的每天回顾和心情起伏自动记)'
       + ' · 写入方式: ' + (OMBRE_MCP_TOKEN ? '用钥匙直接写' : '导入接口(没配 OMBRE_MCP_TOKEN)') + holdHealth, on: ombreOn, switch: true },
     { key: 'review', name: '每天回顾', desc: reviewDesc, on: ombreOn && MEMORY_REVIEW_ON },
-    { key: 'mood', name: '心潮', desc: '聊天时带上他此刻的心绪起伏和最近的梦;聊完把这一来一回告诉他的心' + xinchaoDesc, on: !!(XINCHAO_URL && XINCHAO_TOKEN), switch: true },
+    { key: 'mood', name: '心潮', desc: '聊天时带上他此刻的心绪起伏;聊到梦或隔很久回来才带上最近的梦,他也能自己翻梦;聊完把这一来一回告诉他的心' + xinchaoDesc, on: !!(XINCHAO_URL && XINCHAO_TOKEN), switch: true },
     { key: 'moodsave', name: '心情起伏', desc: moodSaveDesc, on: ombreOn && !!(XINCHAO_URL && XINCHAO_TOKEN) && MOOD_SAVE_ON },
     { key: 'stickers', name: '表情包', desc: '他用工具挑一张发给你 · ' + listStickers().length + ' 张可用', on: listStickers().length > 0, switch: true },
     { key: 'voice', name: '声音', desc: '他想让你听见声音时,用工具给你发语音条;回复下面也多一个小喇叭,点了才念(默认关,省额度;通话不受影响)', on: !!process.env.XI_API_KEY, switch: true },
@@ -2686,6 +2729,14 @@ function buildToolCalls(x) {
   // 他主动翻记忆: 每翻一次一行
   for (const l of x.lookups || []) {
     const t = l.t || {};
+    if (l.kind === 'dream') {
+      const got = l.out && !/^\((最近没做梦|这会儿想不起梦)\)$/.test(l.out);
+      const c = { k: 'dreamlook', n: '翻梦', st: got ? 'ok' : (t.err ? 'fail' : 'empty'), q: clipCallText(l.q) };
+      if (got) c.r = clipCallText(l.out);
+      if (t.err) c.note = String(t.err).slice(0, 200);
+      calls.push(c);
+      continue;
+    }
     if (!l.q && t.err) { calls.push({ k: 'lookup', n: '翻记忆', st: 'fail', note: t.err }); continue; }
     const got = l.out && !/^\((没找到|记忆库这会儿没连上|没说要找什么)\)$/.test(l.out);
     const how = [];
@@ -2706,7 +2757,9 @@ function buildToolCalls(x) {
   }
   if (xinchaoOn && !x.toolsOff.has('mood')) {
     fromTrace('mood', '心潮', x.moodText, x.tr.mood);
-    fromTrace('dreams', '梦境', x.dreamsText, x.tr.dreams);
+    const dt = x.tr.dreams || {};
+    if (dt.skipped) calls.push({ k: 'dreams', n: '梦境', st: 'empty', note: dt.skipped });
+    else fromTrace('dreams', '梦境', x.dreamsText, dt, dt.why ? { how: '带上了: ' + dt.why } : undefined);
   }
   return calls;
 }
@@ -3055,7 +3108,9 @@ async function handleChat(req, res, ctx) {
       recallP,
       surfaceP,
       toolsOff.has('mood') ? '' : xinchaoMood(tr.mood),
-      toolsOff.has('mood') ? '' : xinchaoDreams(tr.dreams),
+      toolsOff.has('mood') ? ''
+        : (tr.dreams.why = dreamWhy(modelMessage, lastUserAt)) ? xinchaoDreams(tr.dreams)
+        : (tr.dreams.skipped = '这句没带梦(没聊到梦或睡觉,也不是隔很久回来);想起时他可以自己翻', ''),
       anchorsP
     ]);
     const memoryText = (memories || []).map(m => m.content).join('\n');
@@ -3144,9 +3199,9 @@ async function handleChat(req, res, ctx) {
           + '让它自然渗进语气和心声 [os:...] 里,绝不要复述数值,不要提"系统"或"状态"。)'
         : '')
       + (dreamsText
-        ? '\n\n【最近的梦 · 完整内容】\n' + dreamsText
-          + '\n(这是你睡着时真实做过的梦,原文只有你自己记得。她若问起,可以讲给她听;'
-          + '讲多少、怎么讲、要不要讲,由你。像人回忆自己的梦那样说,不要提"记录"或"数据"。)'
+        ? '\n\n【你最近做过的梦】\n' + dreamsText
+          + '\n(' + (tr.dreams.why === '她聊到了梦或睡觉' ? '她聊到了梦或睡觉,你记得这些梦。' : '她隔了一阵才回来,你还记得最近的梦。')
+          + '要讲就像人回忆自己的梦那样说,不要提"记录"或"数据";不讲也完全没关系。)'
         : '')
       + (rhythmNote
         ? '\n\n【指尖 · 她打这条消息的节奏】\n' + rhythmNote
@@ -3179,6 +3234,7 @@ async function handleChat(req, res, ctx) {
     let split = Date.now() > modelCompat.splitUntil;
     let lookupOn = MEMORY_LOOKUP_ENABLED && !!(OMBRE_URL && OMBRE_PASSWORD)
       && !toolsOff.has('lookup') && Date.now() > modelCompat.toolsUntil;
+    let dreamToolOn = !!(XINCHAO_URL && XINCHAO_TOKEN) && !toolsOff.has('mood') && Date.now() > modelCompat.toolsUntil;
     let convo = buildConvo(split);
 
     // 思考链: 开着就用推理模型,他真实的思考过程随回复一起回来
@@ -3203,6 +3259,7 @@ async function handleChat(req, res, ctx) {
     };
     const chatTools = () => [
       ...(lookupOn ? [MEMORY_LOOKUP_TOOL] : []),
+      ...(dreamToolOn ? [DREAM_TOOL] : []),
       ...(mediaOn && stickerNames.length ? [stickerTool(stickerNames)] : []),
       ...(mediaOn && voiceOn ? [VOICE_TOOL] : [])
     ];
@@ -3226,7 +3283,7 @@ async function handleChat(req, res, ctx) {
           if (split) modelCompat.splitUntil = Date.now() + 6 * 3600e3;
           if (tools.length) modelCompat.toolsUntil = Date.now() + 6 * 3600e3;
           if (lookups.length) lookups.push({ q: '', out: '', t: { err: '翻过的记忆没能交给他,这次按没翻处理' } });
-          split = false; lookupOn = false; mediaOn = false;
+          split = false; lookupOn = false; dreamToolOn = false; mediaOn = false;
           media.length = 0;
           reasoningParts.length = 0;
           r = r2;
@@ -3250,7 +3307,7 @@ async function handleChat(req, res, ctx) {
           tool_calls: tcs
         }];
       }
-      const isLookupRound = tcs.some(tc => tc.function && tc.function.name === 'memory_search');
+      const isLookupRound = tcs.some(tc => tc.function && (tc.function.name === 'memory_search' || tc.function.name === 'dream_recall'));
       if (isLookupRound) lookupRounds++;
       let nLook = 0;
       for (let i = 0; i < tcs.length; i++) {
@@ -3267,6 +3324,13 @@ async function handleChat(req, res, ctx) {
             const t = {};
             out = await memoryLookup(args, t);
             lookups.push({ q: t.q, out, t });
+          }
+        } else if (name === 'dream_recall' && dreamToolOn) {
+          if (++nLook > 3) out = '(一次最多翻 3 处)';
+          else {
+            const t = {};
+            out = await dreamLookup(args, t);
+            lookups.push({ kind: 'dream', q: t.q, out, t });
           }
         } else if (MEDIA_TOOL_NAMES.has(name) && mediaOn
           && (name === 'send_sticker' ? stickerNames.length > 0 : voiceOn)) {
