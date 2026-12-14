@@ -5,33 +5,37 @@
 <meta name="viewport" content="width=device-width,initial-scale=1.0,user-scalable=no,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="theme-color" content="#faf9f5" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#262624" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#F7F3EC" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1C1A17" media="(prefers-color-scheme: dark)">
 <title>Bunny Home</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
 <style>
 :root{
-  --bg:#faf9f5;--bg2:#f5f4ed;--card:#ffffff;--text:#3d3929;--muted:#8b887c;--border:#e7e5da;
-  --accent:#d97757;--accent-deep:#c15f3c;
-  --xiaoke:#e898a4;--xiaoke-deep:#d97f8e;--claude:#7489b4;--claude-deep:#5f76a6;
-  --topbar:rgba(250,249,245,.9);--chip:#f0eee5;--r:18px;
-  --serif:Georgia,'Songti SC','Noto Serif SC',serif;
+  --bg:#F7F3EC;--bg2:#F1EBE1;--card:#FFFDF9;--text:#2F2A24;--muted:#736A60;--border:#E8E0D3;
+  --accent:#B35C4D;--accent-deep:#8E4536;
+  --xiaoke:#E39AA2;--xiaoke-deep:#C9707C;--claude:#5F76A6;--claude-deep:#44598A;
+  --topbar:rgba(247,243,236,.9);--chip:#EFE8DC;--r:18px;
+  --serif:'Lora',Georgia,'Songti SC','Noto Serif SC',serif;
   --ui:-apple-system,BlinkMacSystemFont,'PingFang SC','HarmonyOS Sans SC','MiSans','Segoe UI','Noto Sans SC',sans-serif;
   /* 他说的话: 西文用衬线,中文用苹方 —— 读起来像一封信 */
-  --reply-font:Georgia,'PingFang SC','HarmonyOS Sans SC','Noto Sans SC',serif;
-  --ubub:#efebe1;--ubub-text:#3d3929;
+  --reply-font:'Lora',Georgia,'PingFang SC','HarmonyOS Sans SC','Noto Sans SC',serif;
+  --ubub:#ECE3D5;--ubub-text:#2F2A24;
   --my-bub:var(--ubub);--my-bub-text:var(--ubub-text);--his-bub:var(--card);--his-bub-text:var(--text);--his-bub-border:var(--border);
-  --shadow:0 1px 2px rgba(61,57,41,.04),0 3px 10px rgba(61,57,41,.05);
+  --shadow:0 1px 2px rgba(80,60,40,.05),0 6px 18px rgba(80,60,40,.07);
   /* 毛玻璃 (iPhone 那种半透明磨砂) */
-  --glass:rgba(250,249,245,.72);--glass-card:rgba(255,255,255,.66);
-  --glass-edge:rgba(255,255,255,.65);--glass-line:rgba(61,57,41,.08);
-  --glass-shadow:0 1px 0 rgba(255,255,255,.7) inset,0 8px 30px rgba(61,57,41,.09);
+  --glass:rgba(247,243,236,.72);--glass-card:rgba(255,253,249,.66);
+  --glass-edge:rgba(255,255,255,.65);--glass-line:rgba(80,60,40,.08);
+  --glass-shadow:0 1px 0 rgba(255,255,255,.7) inset,0 8px 30px rgba(80,60,40,.1);
   --blur:blur(22px) saturate(180%)
 }
 @media(prefers-color-scheme:dark){:root{
-  --bg:#262624;--bg2:#1f1e1d;--card:#30302e;--text:#eceae2;--muted:#a3a094;--border:#3e3d38;
-  --topbar:rgba(38,38,36,.9);--chip:#3a3936;--ubub:#141413;--ubub-text:#eceae2;
+  --bg:#1C1A17;--bg2:#171512;--card:#26231F;--text:#EEE8DE;--muted:#A39A8D;--border:#36322C;
+  --accent:#D9806E;--accent-deep:#E89A89;--claude:#93A7D1;
+  --topbar:rgba(28,26,23,.9);--chip:#302C27;--ubub:#12110F;--ubub-text:#EEE8DE;
   --shadow:0 1px 2px rgba(0,0,0,.25),0 3px 10px rgba(0,0,0,.25);
-  --glass:rgba(38,38,36,.66);--glass-card:rgba(52,52,49,.6);
+  --glass:rgba(28,26,23,.66);--glass-card:rgba(44,40,35,.6);
   --glass-edge:rgba(255,255,255,.09);--glass-line:rgba(255,255,255,.07);
   --glass-shadow:0 1px 0 rgba(255,255,255,.06) inset,0 8px 30px rgba(0,0,0,.35)
 }}
@@ -351,8 +355,8 @@ body.hide-os .os{display:none}
 .call-overlay{display:none;position:fixed;inset:0;background:linear-gradient(170deg,#262421 0%,#382b28 45%,#211d1b 100%);z-index:50;flex-direction:column;align-items:center;justify-content:center;gap:18px;overflow:hidden}
 .call-overlay.show{display:flex}
 .call-overlay::before,.call-overlay::after{content:'';position:absolute;border-radius:50%;filter:blur(70px);opacity:.35;pointer-events:none}
-.call-overlay::before{width:280px;height:280px;background:#e898a4;top:-70px;right:-70px;animation:drift 9s ease-in-out infinite}
-.call-overlay::after{width:240px;height:240px;background:#7489b4;bottom:-60px;left:-60px;animation:drift 11s ease-in-out infinite reverse}
+.call-overlay::before{width:280px;height:280px;background:#E39AA2;top:-70px;right:-70px;animation:drift 9s ease-in-out infinite}
+.call-overlay::after{width:240px;height:240px;background:#5F76A6;bottom:-60px;left:-60px;animation:drift 11s ease-in-out infinite reverse}
 @keyframes drift{0%,100%{transform:translate(0,0) scale(1)}50%{transform:translate(-18px,14px) scale(1.08)}}
 .call-overlay .call-avatar{width:104px;height:104px;border-radius:50%;background:rgba(232,152,164,.16);border:1px solid rgba(232,152,164,.35);display:flex;align-items:center;justify-content:center;font-size:50px;animation:avatarPulse 3s ease-in-out infinite;position:relative;z-index:1;background-size:cover;background-position:center;overflow:hidden}
 .call-overlay .call-avatar::before,.call-overlay .call-avatar::after{content:'';position:absolute;inset:-1px;border-radius:50%;border:1px solid rgba(232,152,164,.45);animation:ripple 3s ease-out infinite}
