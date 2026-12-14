@@ -435,6 +435,12 @@ async function ombreMcpInit() {
   if (!ombreMcpSession) throw new Error('ombre mcp: no session id');
   await ombreMcpPost({ jsonrpc: '2.0', method: 'notifications/initialized' }, false);
 }
+// 最近一次写入记忆库失败的原因(工具箱显示,方便看出是哪一步坏了)
+let lastHoldFail = null;
+function noteHoldFail(how, msg) {
+  lastHoldFail = { at: Date.now(), how, msg: String(msg || '').slice(0, 160) };
+  setFlag('hold_last_fail', lastHoldFail).catch(() => {});
+}
 async function ombreHoldVerbatim(content, why, meaning) {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
@@ -450,7 +456,7 @@ async function ombreHoldVerbatim(content, why, meaning) {
       return !!d;
     } catch (e) {
       ombreMcpSession = null; // OB 重启后旧会话失效,刷一次再试
-      if (attempt) { console.error('ombre hold(mcp) skipped:', e.message); return false; }
+      if (attempt) { console.error('ombre hold(mcp) skipped:', e.message); noteHoldFail('mcp', e.message); return false; }
     }
   }
   return false;
@@ -480,9 +486,11 @@ async function ombreHold(text) {
       await ombreLogin();
       resp = await doUpload();
     }
+    if (!resp.ok) noteHoldFail('import', '记忆库回了 HTTP ' + resp.status);
     return resp.ok;
   } catch (e) {
     console.error('ombre hold skipped:', e.message);
+    noteHoldFail('import', e.message);
     return false;
   }
 }
@@ -496,7 +504,7 @@ async function holdOrQueue(content, why, meaning) {
   if (ok) return 'saved';
   const { error } = await supabase.from('pending_holds')
     .insert({ content, why: why || '', meaning: meaning || '' });
-  if (error) { console.error('pending hold queue failed:', error.message); return 'lost'; }
+  if (error) { console.error('pending hold queue failed:', error.message); noteHoldFail('queue', '排队表也写不进: ' + error.message); return 'lost'; }
   return 'queued';
 }
 let lastDrainTry = 0; // 补写节流阀(聊天和自发醒来共用)
@@ -1083,7 +1091,23 @@ app.get('/api/tools', async (req, res) => {
     : (rv.reason && rv.triedAt && (!rv.at || rv.triedAt > rv.at)) ? rv.reason + '(' + bjStamp(Date.parse(rv.triedAt)) + ')'
     : '上次 ' + bjStamp(Date.parse(rv.at)) + ',看了 ' + (rv.messages || 0) + ' 条,记下 ' + ((rv.saved || 0) + (rv.queued || 0)) + ' 条'
       + (rv.queued ? '(' + rv.queued + ' 条在等记忆库)' : '') + (rv.skipped ? ',' + rv.skipped + ' 条库里已有' : '')
-      + (rv.reason ? ' — ' + rv.reason : ''));
+      + (rv.reason ? ' — ' + rv.reason : ''))
+    + (rv && rv.lastWithChat && rv.lastWithChat.at !== rv.at
+      ? ' · 上次有聊天的回顾: ' + bjStamp(Date.parse(rv.lastWithChat.at)) + ',看了 ' + rv.lastWithChat.messages + ' 条,记下 '
+        + ((rv.lastWithChat.saved || 0) + (rv.lastWithChat.queued || 0)) + ' 条' + (rv.lastWithChat.queued ? '(' + rv.lastWithChat.queued + ' 条在等记忆库)' : '')
+        + (rv.lastWithChat.reason ? ' — ' + rv.lastWithChat.reason : '')
+      : '');
+  // 存不进去的记忆: 排队表里还有几条,最近一次失败是哪一步
+  let stuck = null;
+  try {
+    const { count } = await supabase.from('pending_holds').select('id', { count: 'exact', head: true });
+    stuck = Number.isFinite(count) ? count : null;
+  } catch (e) { /* 表没建 */ }
+  const hf = lastHoldFail || await getFlag('hold_last_fail', null);
+  const holdHealth = (stuck ? ' · 有 ' + stuck + ' 条记忆存不进去,在排队等记忆库' : '')
+    + (hf && hf.at && Date.now() - hf.at < 7 * 24 * 3600e3
+      ? ' · 最近一次存失败: ' + bjStamp(hf.at) + ' ' + ({ mcp: '用钥匙写入', import: '导入接口', queue: '排队表' }[hf.how] || hf.how) + ' — ' + hf.msg
+      : '');
   const ml = await getFlag('mood_save_log', null);
   const moodSaveDesc = '心情明显起伏时(愉悦度变化 ≥ ' + MOOD_RULES.delta + ',或生气/难过/偏爱越过 ' + MOOD_RULES.drive + '),记下是什么让他这样 · '
     + (!ml || !ml.latest ? '还没记过' : '上次 ' + bjStamp(Date.parse(ml.latest.at)) + ' ' + ml.latest.change + ' → '
@@ -1098,7 +1122,8 @@ app.get('/api/tools', async (req, res) => {
     { key: 'recall', name: '记忆河', desc: '回复前先想起你们的过往', on: ombreOn, switch: true },
     { key: 'lookup', name: '翻记忆', desc: '他觉得需要时自己去记忆库里翻,能翻到归档的旧记忆', on: ombreOn && MEMORY_LOOKUP_ENABLED, switch: true },
     { key: 'surface', name: '自然浮现', desc: '不用搜索也会忽然想起的记忆', on: ombreOn, switch: true },
-    { key: 'hold', name: '存记忆', desc: '你开口让他记的事,他用自己的话写进记忆库(平时靠下面的每天回顾和心情起伏自动记)', on: ombreOn, switch: true },
+    { key: 'hold', name: '存记忆', desc: '你开口让他记的事,他用自己的话写进记忆库(平时靠下面的每天回顾和心情起伏自动记)'
+      + ' · 写入方式: ' + (OMBRE_MCP_TOKEN ? '用钥匙直接写' : '导入接口(没配 OMBRE_MCP_TOKEN)') + holdHealth, on: ombreOn, switch: true },
     { key: 'review', name: '每天回顾', desc: reviewDesc, on: ombreOn && MEMORY_REVIEW_ON },
     { key: 'mood', name: '心潮', desc: '聊天时带上他此刻的心绪起伏和最近的梦;聊完把这一来一回告诉他的心' + xinchaoDesc, on: !!(XINCHAO_URL && XINCHAO_TOKEN), switch: true },
     { key: 'moodsave', name: '心情起伏', desc: moodSaveDesc, on: ombreOn && !!(XINCHAO_URL && XINCHAO_TOKEN) && MOOD_SAVE_ON },
@@ -3667,6 +3692,10 @@ async function memoryReview({ force = false } = {}) {
       }
       if (!cands.length) done.reason = '这段聊天里没有要记的';
     } else done.reason = '聊得太少(' + lines.length + ' 条),没什么要记';
+    // 只看最新一次的话,没聊天的那天会把前一次"真正回顾过"的结果盖掉 —— 留一份
+    if (lines.length >= 4) done.lastWithChat = { at: done.at, range, messages: lines.length, saved: done.saved, queued: done.queued, skipped: done.skipped, reason: done.reason };
+    else if (state.lastWithChat) done.lastWithChat = state.lastWithChat;
+    else if (state.messages >= 4 && state.at) done.lastWithChat = { at: state.at, range: state.range, messages: state.messages, saved: state.saved, queued: state.queued, skipped: state.skipped, reason: state.reason };
     await setFlag('memory_review', done);
     return done;
   } finally {
