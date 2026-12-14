@@ -111,7 +111,7 @@ body{font-family:-apple-system,'PingFang SC','HarmonyOS Sans SC','MiSans',BlinkM
 <link rel="stylesheet" href="/theme.css">
 </head>
 <body>
-<header class="topbar"><h1>他的小屋</h1></header>
+<header class="pagehead"><div class="ph"><h1>他的小屋</h1><div class="sub" id="houseSub"></div></div></header>
 <div class="wrap">
   <a class="starcard" href="/starmap.html" id="starcard">
     <canvas class="stars" id="starsMini"></canvas>
@@ -240,8 +240,26 @@ function emotionHTML(d){
   if(e.lastCause)h+='<div class="lab" style="margin-top:6px;font-size:12.5px">上次起伏: '+esc(CAUSE_ZH[e.lastCause]||e.lastCause)+(e.lastCauseAt?' · '+fmtAt(e.lastCauseAt):'')+'</div>';
   return h;
 }
+// 大标题下的一行: 现在几点 · 他在干嘛 · 此刻的心情
+function clockZh(t){
+  const h=t.getHours(),m=String(t.getMinutes()).padStart(2,'0');
+  const p=h<5?'凌晨':h<9?'早上':h<12?'上午':h<14?'中午':h<18?'下午':'晚上';
+  return p+' '+((h%12)||12)+':'+m;
+}
+function setHouseSub(d){
+  const parts=[clockZh(new Date())];
+  if(d&&d.ok){
+    const c=CONS[d.consciousness];if(c)parts.push('他'+c);
+    const e=d.emotion;if(e&&(e.shown||e.label))parts.push(String(e.shown||e.label));
+  }
+  document.getElementById('houseSub').textContent=parts.join(' · ');
+}
+setHouseSub(null);
+let lastMood=null;
+setInterval(()=>setHouseSub(lastMood),30e3);
 function loadMood(){
 fetch('/api/mood').then(r=>r.json()).then(d=>{
+  lastMood=d;setHouseSub(d);
   const el=document.getElementById('moodBody');
   if(!d||!d.ok){el.textContent=(d&&d.reason)||'心潮不在线';return}
   el.classList.remove('empty');
