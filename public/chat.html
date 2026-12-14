@@ -387,16 +387,16 @@ body.hide-os .os{display:none}
 #splash{position:fixed;inset:0;z-index:9999;background:radial-gradient(120% 80% at 50% 45%,#221a2e 0%,#141019 50%,#0B0A10 100%);transition:opacity .7s ease}
 #splash.gone{opacity:0;pointer-events:none}
 #splash canvas{position:absolute;inset:0;width:100%;height:100%}
-#splash .sw{position:absolute;left:0;right:0;top:63%;text-align:center}
-#splash .en{display:inline-block;font-family:Parisienne,'Snell Roundhand',cursive;font-size:56px;line-height:1.1;padding:0 8px;background:linear-gradient(100deg,#F0A0AC 0%,#F6D7A3 45%,#96AFEB 90%);background-size:220% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 0 14px rgba(242,212,155,.35));animation:splashShine 3.2s ease-in-out infinite alternate}
-#splash .en span{display:inline-block;opacity:0;transform:translateY(6px);transition:opacity .5s ease,transform .5s ease}
-#splash.on .en span{opacity:1;transform:none}
-#splash .sl{width:0;height:1px;margin:12px auto 0;background:linear-gradient(90deg,transparent,rgba(242,212,155,.8),transparent);transition:width 1.2s ease .3s}
-#splash.on .sl{width:120px}
+#splash .splash-word{position:absolute;left:0;right:0;top:63%;width:100%;height:auto;border:0;border-radius:0;background:none;box-shadow:none;display:flex;flex-direction:column;align-items:center;text-align:center;white-space:nowrap;pointer-events:none}
+#splash .splash-en{display:inline-flex;flex-wrap:nowrap;white-space:nowrap;font-family:Parisienne,'Snell Roundhand',cursive;font-size:56px;line-height:1.1;padding:0 8px;background:linear-gradient(100deg,#F0A0AC 0%,#F6D7A3 45%,#96AFEB 90%);background-size:220% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent;filter:drop-shadow(0 0 14px rgba(242,212,155,.35));animation:splashShine 3.2s ease-in-out infinite alternate}
+#splash .splash-en span{display:inline-block;opacity:0;transform:translateY(6px);transition:opacity .5s ease,transform .5s ease}
+#splash.on .splash-en span{opacity:1;transform:none}
+#splash .splash-line{width:0;height:1px;margin:12px auto 0;background:linear-gradient(90deg,transparent,rgba(242,212,155,.8),transparent);transition:width 1.2s ease .3s}
+#splash.on .splash-line{width:120px}
 @keyframes splashShine{from{background-position:0 0}to{background-position:100% 0}}
-@media(prefers-reduced-motion:reduce){#splash,#splash .en span,#splash .sl{transition:none}#splash .en{animation:none}}
+@media(prefers-reduced-motion:reduce){#splash,#splash .splash-en span,#splash .splash-line{transition:none}#splash .splash-en{animation:none}}
 </style>
-<div id="splash" class="gone" aria-hidden="true"><canvas></canvas><div class="sw"><div class="en"><span>b</span><span>u</span><span>n</span><span>n</span><span>y</span></div><div class="sl"></div></div></div>
+<div id="splash" class="gone" aria-hidden="true"><canvas></canvas><div class="splash-word"><div class="splash-en"><span>b</span><span>u</span><span>n</span><span>n</span><span>y</span></div><div class="splash-line"></div></div></div>
 <script>
 (function(){
   const sp=document.getElementById('splash');
@@ -406,7 +406,7 @@ body.hide-os .os{display:none}
   const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
   const cv=sp.querySelector('canvas'),x=cv.getContext('2d');
   const d=Math.min(2,devicePixelRatio||1),w=innerWidth,h=innerHeight;cv.width=w*d;cv.height=h*d;x.setTransform(d,0,0,d,0,0);
-  [...sp.querySelectorAll('.en span')].forEach((s,i)=>s.style.transitionDelay=(.15+i*.09)+'s');
+  [...sp.querySelectorAll('.splash-en span')].forEach((s,i)=>s.style.transitionDelay=(.15+i*.09)+'s');
   const COL={her:[240,160,172],his:[150,175,235],us:[242,212,155],w:[255,244,228]},SP={};
   for(const k in COL){const c=COL[k],e=document.createElement('canvas');e.width=e.height=64;const g=e.getContext('2d'),r=g.createRadialGradient(32,32,0,32,32,32);
     const m=c.map(v=>Math.round(v+(255-v)*.55));r.addColorStop(0,'rgba('+m+',1)');r.addColorStop(.13,'rgba('+c+',.95)');r.addColorStop(.32,'rgba('+c+',.28)');r.addColorStop(1,'rgba('+c+',0)');g.fillStyle=r;g.fillRect(0,0,64,64);SP[k]=e}
