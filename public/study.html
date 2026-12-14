@@ -117,10 +117,26 @@ body.hasav .him .av{display:flex}
 .tabbar a{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;text-decoration:none;color:var(--muted);font-size:10.5px;letter-spacing:.5px;position:relative}
 .tabbar a svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .tabbar a.on{color:var(--accent)}
+
+/* 自习室首页: 大标题 + 进度圆环 + 四个方块按钮 */
+body.at-home .topbar{display:none}
+body:not(.at-home) #sHead{display:none}
+#sHead .seg{margin-bottom:4px;flex-shrink:0}
+.ringcard{background:var(--card);border-radius:22px;box-shadow:var(--shadow);padding:14px 16px;display:flex;align-items:center;gap:16px;margin-bottom:12px}
+.ring{width:64px;height:64px;border-radius:50%;flex-shrink:0;display:flex;align-items:center;justify-content:center;background:conic-gradient(var(--good) 0 0%,var(--chip) 0% 100%);transition:background .4s}
+.ring span{width:50px;height:50px;border-radius:50%;background:var(--card);display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
+.rinfo{flex:1;min-width:0}
+.rinfo .rt{font-family:var(--serif);font-size:18px;font-weight:600;margin-bottom:3px}
+.rinfo .stats{margin-bottom:0}
+.mbtns{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:6px}
+.mbtns button{height:44px;border-radius:14px;border:none;background:var(--card);box-shadow:var(--shadow);font-size:13px;color:var(--text);font-family:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.mbtns button:active{transform:scale(.96)}
+.mbtns button.accent{background:var(--accent);color:#fff;font-weight:600}
 </style>
 <link rel="stylesheet" href="/theme.css">
 </head>
-<body>
+<body class="at-home">
+<header class="pagehead" id="sHead"><div class="ph"><h1>自习室</h1></div><div class="seg" id="langSeg"><button id="langEn" onclick="setLang('en')">英语</button><button id="langJa" onclick="setLang('ja')">日语</button></div></header>
 <header class="topbar">
   <button class="txt-btn" id="backBtn">返回</button>
   <h1 id="title">自习室</h1>
@@ -130,14 +146,16 @@ body.hasav .him .av{display:flex}
 <div class="wrap">
   <!-- 首页: 今日单词 -->
   <div id="vHome">
-    <div class="ctrl">
-      <div class="seg"><button id="langEn" onclick="setLang('en')">英语</button><button id="langJa" onclick="setLang('ja')">日语</button></div>
-      <button class="pill" onclick="openBook()">生词本</button>
-      <button class="pill" onclick="openQuiz()">小测验</button>
-      <button class="pill" onclick="openSpell()">拼写</button>
-      <button class="pill accent" onclick="openTalk()">陪我说</button>
+    <div class="ringcard">
+      <div class="ring" id="ring"><span id="ringTxt">0/0</span></div>
+      <div class="rinfo"><div class="rt" id="ringTitle">今天的词</div><div class="stats" id="stats"></div></div>
     </div>
-    <div class="stats" id="stats"></div>
+    <div class="mbtns">
+      <button onclick="openBook()">生词本</button>
+      <button onclick="openQuiz()">小测验</button>
+      <button onclick="openSpell()">拼写</button>
+      <button class="accent" onclick="openTalk()">陪我说</button>
+    </div>
     <div class="secT">今日单词 <span class="muted" id="wHint">点开卡片看意思</span></div>
     <div id="wordList"><div class="empty">他在备课…</div></div>
     <div class="him hide" id="homeSayRow"><div class="av"></div><div class="hb" id="homeSay"></div></div>
@@ -242,6 +260,7 @@ function show(v){
   document.getElementById('vSpell').classList.toggle('hide',v!=='spell');
   document.getElementById('vTalk').classList.toggle('hide',v!=='talk');
   document.getElementById('vBook').classList.toggle('hide',v!=='book');
+  document.body.classList.toggle('at-home',v==='home');window.scrollTo(0,0);
   document.getElementById('title').textContent=v==='quiz'?'小测验':v==='spell'?'拼写':v==='talk'?'陪我说':v==='book'?'生词本':'自习室';
 }
 document.getElementById('backBtn').onclick=()=>{ if(view==='home')location.href='/games.html'; else goHome(); };
@@ -324,11 +343,24 @@ function renderBook(){
     el.appendChild(wordCard(w));
   });
 }
+let lastStats=null;
+// 圆环: 今天的词里点过「认识」的有几个
+function renderRing(){
+  const total=todayWords.length,known=todayWords.filter(w=>(w.familiarity||0)>0).length;
+  const pct=total?Math.round(known/total*100):0;
+  document.getElementById('ring').style.background='conic-gradient(var(--good) 0 '+pct+'%,var(--chip) '+pct+'% 100%)';
+  document.getElementById('ringTxt').textContent=known+'/'+total;
+  const st=lastStats&&lastStats.streak>1?lastStats.streak:0;
+  document.getElementById('ringTitle').textContent=total&&known>=total?'今天的词都认识啦':(st?'连续打卡 '+st+' 天':'今天的词');
+}
 function renderStats(s){
-  if(!s)return;
-  document.getElementById('stats').innerHTML=
-    '一共收下 <b>'+s.total+'</b> 个词 · 熟了 <b>'+s.mastered+'</b> 个 · 学了 <b>'+s.days+'</b> 天'
-    +(s.streak>1?' · 连着来了 <b>'+s.streak+'</b> 天 🔥':'');
+  if(s)lastStats=s;
+  s=lastStats;
+  const total=todayWords.length,left=total-todayWords.filter(w=>(w.familiarity||0)>0).length;
+  let h=total?(left?'今天还剩 <b>'+left+'</b> 个词':'今天的都过了一遍'):'';
+  if(s)h+=(h?' · ':'')+'一共收下 <b>'+s.total+'</b> 个 · 熟了 <b>'+s.mastered+'</b> 个';
+  document.getElementById('stats').innerHTML=h;
+  renderRing();
 }
 async function loadWords(){
   document.getElementById('wordList').innerHTML='<div class="empty">他在备课…(第一次会摘新词,稍等)</div>';
@@ -350,6 +382,7 @@ async function mark(ev,id,know){
     if(d.ok){
       for(const w of [...todayWords,...allWords].filter(x=>x.id===id))w.familiarity=d.familiarity;
       document.querySelectorAll('.wcard[data-id="'+id+'"] .dots').forEach(el=>{el.outerHTML=dots(d.familiarity)});
+      renderStats();
     }
   }catch(e){}
 }

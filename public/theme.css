@@ -52,3 +52,9 @@ body{padding-bottom:calc(92px + env(safe-area-inset-bottom))!important}
 .tabbar a svg{width:22px!important;height:22px!important}
 .hintline{bottom:calc(84px + env(safe-area-inset-bottom))!important}
 .sheet{border-radius:22px 22px 0 0!important}
+
+/* 大标题页头: 小屋 / 游戏室 / 自习室 的首页用, 取代细顶栏 */
+.pagehead{max-width:560px;margin:0 auto;padding:calc(22px + env(safe-area-inset-top)) 18px 4px;display:flex;align-items:flex-end;gap:10px}
+.pagehead .ph{flex:1;min-width:0}
+.pagehead h1{font-family:var(--serif);font-size:30px;font-weight:600;letter-spacing:.5px;line-height:1.25;margin:0}
+.pagehead .sub{font-size:13.5px;color:var(--muted);margin-top:4px;min-height:1.45em;line-height:1.45}
