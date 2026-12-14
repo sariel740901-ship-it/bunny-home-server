@@ -59,7 +59,7 @@ body{font-family:-apple-system,'PingFang SC','HarmonyOS Sans SC','MiSans',BlinkM
 .ttt{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;max-width:320px;margin:0 auto}
 .ttt button{aspect-ratio:1;border-radius:14px;border:1px solid var(--border);background:var(--card);box-shadow:var(--shadow);font-size:38px;font-family:var(--serif);cursor:pointer;color:var(--text);display:flex;align-items:center;justify-content:center}
 .ttt button.x{color:var(--accent)}
-.ttt button.o{color:#7489b4}
+.ttt button.o{color:#5F76A6}
 .ttt button.wincell{background:var(--chip)}
 
 /* 大格 */
@@ -68,10 +68,10 @@ body{font-family:-apple-system,'PingFang SC','HarmonyOS Sans SC','MiSans',BlinkM
 .uboard.active{border-color:var(--accent);box-shadow:0 0 0 2px rgba(217,119,87,.18)}
 .uboard button{aspect-ratio:1;border:none;border-radius:6px;background:var(--card);font-size:16px;font-family:var(--serif);cursor:pointer;color:var(--text);padding:0;line-height:1}
 .uboard button.x{color:var(--accent)}
-.uboard button.o{color:#7489b4}
+.uboard button.o{color:#5F76A6}
 .uboard .won{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-family:var(--serif);font-size:44px;font-weight:600;border-radius:12px;background:color-mix(in srgb,var(--bg2) 55%,transparent);backdrop-filter:blur(1.5px)}
 .uboard .won.x{color:var(--accent)}
-.uboard .won.o{color:#7489b4}
+.uboard .won.o{color:#5F76A6}
 
 /* 五子棋 */
 #gmkC{display:block;margin:0 auto;border-radius:14px;box-shadow:var(--shadow);touch-action:manipulation}
@@ -216,13 +216,120 @@ body:not(.at-home) #gHead{display:none}
 .glabel{font-size:11px;letter-spacing:1.5px;color:var(--muted);font-weight:600;margin:16px 2px 10px}
 </style>
 <link rel="stylesheet" href="/theme.css">
+<style>
+/* ═══ 内页: 按「暖纸、陶玫、暮蓝」排 (塔罗 / 书房 / 文游 / 棋盘) ═══ */
+.topbar .txt-btn{flex:0 0 auto;min-width:84px;text-align:left;color:var(--muted);padding-left:6px}
+.topbar h1{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.topbar .rslot{flex:0 0 auto;min-width:84px;display:flex;justify-content:flex-end}
+#oppChip{border:none;background:var(--chip);color:var(--text);border-radius:999px;padding:6px 11px;font-size:12px;font-family:inherit;cursor:pointer;white-space:nowrap;-webkit-tap-highlight-color:transparent}
+#oppChip:active{transform:scale(.95)}
+/* 他和你的头像 */
+.him .av{background:var(--his-tint)!important;border:none!important;box-shadow:none!important;border-radius:12px!important}
+.her .av{border:none!important;box-shadow:none!important;border-radius:12px!important;background-color:var(--accent-tint)}
+.her .hb{font-size:14px}
+/* 浮起来的胶囊输入框(棋盘、书房、文游共用) */
+.chatrow{background:var(--card);border-radius:999px;box-shadow:var(--shadow);padding:5px 5px 5px 16px;align-items:center;gap:6px;margin-top:16px}
+.chatrow input{border:none!important;background:transparent!important;padding:8px 2px!important;font-size:16px!important;min-width:0}
+.chatrow .pill{background:var(--accent)!important;color:#fff;padding:9px 16px}
+/* 棋盘: 轮到谁 → 木色棋盘卡 → 他最新一句 → 按钮 → 输入框 */
+.turnrow{display:flex;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap;min-height:30px}
+.turnrow .status{margin-left:0;background:var(--accent-tint);color:var(--accent);border-radius:999px;padding:5px 12px;font-size:12.5px;font-weight:500;line-height:1.5}
+.turnrow .status:empty{display:none}
+.turnrow .seg{margin-left:auto}
+.boardcard{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);padding:10px}
+.boardcard canvas{box-shadow:none!important;border-radius:12px!important}
+.boardcard .ttt button{border:none;box-shadow:none;background:var(--bg2);border-radius:16px}
+.boardcard .ttt button.wincell{background:var(--accent-tint)}
+.boardcard .ttt{padding:4px 0}
+.boardcard .gocaps{margin:8px 0 2px}
+.boardctl{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:14px}
+/* 塔罗: 深紫牌桌 + 整宽按钮 + 淡紫信纸 */
+#vTarot .seg{display:flex;width:100%;margin-bottom:12px}
+#vTarot .seg button{flex:1}
+#vTarot .tq{background:var(--card);border:none;box-shadow:var(--shadow);border-radius:18px;padding:12px 14px;font-size:16px;margin-bottom:0}
+.ttable{background:linear-gradient(160deg,#2A2740,#3B3358);border-radius:var(--radius);padding:22px 10px 16px;margin-top:14px;box-shadow:var(--shadow)}
+.ttable .tcards{margin:0}
+.ttable .tcards:empty{min-height:150px;align-items:center}
+.ttable .tcards:empty::before{content:'✦  想好了就在下面抽牌  ✦';color:#B8AEDC;font-size:13px;letter-spacing:1px;font-family:var(--serif)}
+.ttable .tcap{color:#DCD3F1}
+.ttable #tarotHint{color:#B8AEDC!important;margin-top:8px;min-height:1px}
+.tback{border-color:#5a5290}
+.tdraw{display:block;width:100%;margin-top:14px;padding:13px!important;font-size:15px;font-weight:600}
+.reading{background:var(--dream-bg)!important;border:none!important;color:var(--dream-text);border-radius:var(--radius)!important;padding:16px 18px!important}
+.reading::before{content:'他说';display:block;font-family:-apple-system,'PingFang SC',sans-serif;font-size:12px;font-weight:600;color:var(--his);letter-spacing:1px;margin-bottom:6px}
+/* 书房: 书架 */
+.bk-hero{display:flex;gap:14px;align-items:stretch;background:var(--accent-tint);border-radius:var(--radius);padding:14px;margin-bottom:14px;cursor:pointer;position:relative}
+.bk-hero:active{transform:scale(.985)}
+.bk-spine{flex:0 0 62px;height:88px;border-radius:8px 12px 12px 8px;color:#fff;font-family:var(--serif);font-size:12px;line-height:1.35;padding:8px 7px;display:flex;align-items:flex-end;overflow:hidden;box-shadow:inset 4px 0 0 rgba(0,0,0,.12)}
+.bk-hero .hi{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center}
+.bk-hero .hl{font-size:11.5px;color:var(--accent);letter-spacing:1px}
+.bk-hero .bn{font-family:var(--serif);font-size:19px;font-weight:600;margin:2px 0 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:22px}
+.bkbar{height:5px;border-radius:5px;background:color-mix(in srgb,var(--muted) 18%,transparent);overflow:hidden}
+.bkbar b{display:block;height:100%;background:var(--accent);border-radius:5px}
+.bk-hero .bp{font-size:11.5px;color:var(--muted);margin-top:6px}
+.bk-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.bk-tile{aspect-ratio:3/4;border-radius:10px 18px 18px 10px;color:#fff;padding:14px 12px 12px;display:flex;flex-direction:column;justify-content:flex-end;cursor:pointer;position:relative;box-shadow:inset 5px 0 0 rgba(0,0,0,.12),var(--shadow);overflow:hidden}
+.bk-tile:active{transform:scale(.97)}
+.bk-tile .bn{font-family:var(--serif);font-size:16px;font-weight:600;line-height:1.35;word-break:break-word;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.bk-tile .bp{font-size:11px;opacity:.85;margin-top:6px}
+.bk-tile .bkbar{background:rgba(255,255,255,.3);margin-top:6px}
+.bk-tile .bkbar b{background:#fff}
+.bk-x{position:absolute;top:6px;right:6px;width:26px;height:26px;border:none;border-radius:50%;background:rgba(0,0,0,.12);color:inherit;font-size:12px;cursor:pointer;opacity:.75}
+.bk-hero .bk-x{background:transparent;color:var(--muted)}
+/* 书房: 读书页 */
+.rdtop{justify-content:flex-end;margin-bottom:10px}
+.rdtop:not(:has(.pill:not(.hide))){display:none}
+.pagecard{background:#FFFBF3;border-radius:var(--radius);box-shadow:var(--shadow);padding:14px 18px 20px;color:#2F2A24}
+@media(prefers-color-scheme:dark){.pagecard{background:#2B2722;color:var(--text)}}
+.pmeta{font-size:11.5px;color:var(--muted);display:flex;justify-content:space-between;margin-bottom:8px;letter-spacing:.3px}
+.pagecard .page{background:transparent!important;border:none!important;box-shadow:none!important;padding:0!important;min-height:300px;font-size:16px;line-height:2.05;color:inherit}
+.noted{background:color-mix(in srgb,var(--accent) 14%,transparent)!important;border-bottom-color:color-mix(in srgb,var(--accent) 60%,transparent)!important}
+.bknotepop{background:var(--his-tint)!important;border:none!important;border-radius:18px!important;box-shadow:none!important;margin-top:12px!important}
+.bknotepop b{color:var(--his)!important}
+.bknote-item{border:none!important;border-radius:18px!important;box-shadow:var(--shadow)}
+.pager{display:flex;align-items:center;margin-top:12px!important}
+.pager .sp{flex:1}
+/* 文游 */
+.sttop{flex-wrap:nowrap}
+.sttop .status{margin-left:0;background:var(--chip);color:var(--muted);border-radius:999px;padding:4px 11px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.sttop .sp{flex:1}
+.stmw{position:relative}
+.stmenu{position:absolute;right:0;top:calc(100% + 6px);z-index:6;background:var(--card);border-radius:16px;box-shadow:0 8px 28px rgba(60,40,20,.18);padding:6px;min-width:128px;display:flex;flex-direction:column}
+.stmenu button{border:none;background:transparent;color:var(--text);font:inherit;font-size:14px;text-align:left;padding:10px 12px;border-radius:10px;cursor:pointer}
+.stmenu button:active{background:var(--chip)}
+.strecap{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;cursor:pointer;border-radius:16px!important}
+.strecap.open{display:block}
+.stc{border:none!important;background:var(--chip)!important;border-radius:999px!important;padding:3px 10px!important}
+.stc.state{background:var(--accent-tint)!important}
+.stlog{gap:14px}
+.stp{background:transparent!important;border:none!important;box-shadow:none!important;padding:2px 2px!important;font-size:16px!important;line-height:2.05!important}
+.stp.ending{border-left:3px solid var(--accent)!important;padding-left:12px!important}
+.sth{background:#ECE3D5;color:var(--text);border-radius:18px 18px 5px 18px}
+@media(prefers-color-scheme:dark){.sth{background:#3A332B}}
+.sth .roll{background:rgba(0,0,0,.07)}
+.sth.auto{background:var(--chip);color:var(--muted)}
+.stopts{gap:8px}
+.stopts:not(:empty)::before{content:'接下来';font-size:12px;color:var(--muted);letter-spacing:1px;margin:2px 2px 0}
+.stopts button{background:transparent!important;border:1.5px solid color-mix(in srgb,var(--muted) 32%,transparent)!important;box-shadow:none!important;border-radius:16px!important;padding:11px 14px!important;font-size:14px}
+.stopts button::before{content:''}
+#stDiceRow{margin-bottom:0!important}
+#stDiceRow .status{font-size:12px}
+#stDiceRow .pill{padding:6px 12px;font-size:12.5px}
+.chatrow #stDice{background:var(--chip)!important;color:var(--text);padding:9px 12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.st-item{align-items:flex-start!important;padding:16px!important}
+.st-item .bn{font-family:var(--serif);font-size:16.5px;font-weight:600}
+.stchips{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
+.stchips span{font-size:11px;color:var(--muted);background:var(--chip);border-radius:999px;padding:2px 9px}
+.stchips span.hot{background:var(--accent-tint);color:var(--accent)}
+.stmemo{font-family:var(--serif);font-size:13px;color:var(--muted);line-height:1.7;margin-top:8px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+</style>
 </head>
 <body class="at-home">
 <header class="pagehead" id="gHead"><div class="ph"><h1>游戏室</h1><div class="sub">和他玩点什么</div></div></header>
 <header class="topbar">
   <button class="txt-btn" id="backBtn">返回</button>
   <h1 id="title">和他玩</h1>
-  <span style="width:52px"></span>
+  <span class="rslot"><button id="oppChip" class="hide" onclick="oppSwap()"></button></span>
 </header>
 
 <div class="wrap">
@@ -250,58 +357,60 @@ body:not(.at-home) #gHead{display:none}
 
   <!-- 井字棋(经典 + 大格) -->
   <div id="vTtt" class="hide">
-    <div class="ctrl">
-      <div class="seg"><button id="mClassic" class="on" onclick="tttMode('classic')">经典</button><button id="mUlt" onclick="tttMode('ultimate')">大格</button></div>
-      <button class="pill" onclick="tttReset(false)">重开</button>
-      <button class="pill" id="himFirst" onclick="tttReset(true)">让他先</button>
+    <div class="turnrow">
       <span class="status" id="tttStatus"></span>
+      <div class="seg"><button id="mClassic" class="on" onclick="tttMode('classic')">经典</button><button id="mUlt" onclick="tttMode('ultimate')">大格</button></div>
     </div>
-    <div class="ttt" id="tttBoard"></div>
-    <div class="ult hide" id="ultBoard"></div>
+    <div class="boardcard"><div class="ttt" id="tttBoard"></div><div class="ult hide" id="ultBoard"></div></div>
     <div class="him"><div class="av">🐰</div><div class="hb" id="tttSay"></div></div>
     <div class="her"><div class="av" data-herav>🌸</div><div class="hb" id="tttMe"></div></div>
+    <div class="boardctl">
+      <button class="pill" onclick="tttReset(false)">重开</button>
+      <button class="pill" id="himFirst" onclick="tttReset(true)">让他先</button>
+    </div>
     <div class="chatrow"><input id="tttChat" placeholder="跟他说句话…" maxlength="300"><button class="pill" id="tttChatBtn">发送</button></div>
   </div>
 
   <!-- 五子棋 -->
   <div id="vGmk" class="hide">
-    <div class="ctrl">
-      <button class="pill" onclick="gmkReset(false)">重开</button>
-      <button class="pill" onclick="gmkReset(true)">让他先</button>
-      <span class="status" id="gmkStatus"></span>
-    </div>
-    <canvas id="gmkC"></canvas>
+    <div class="turnrow"><span class="status" id="gmkStatus"></span></div>
+    <div class="boardcard"><canvas id="gmkC"></canvas></div>
     <div class="him"><div class="av">🐰</div><div class="hb" id="gmkSay"></div></div>
     <div class="her"><div class="av" data-herav>🌸</div><div class="hb" id="gmkMe"></div></div>
+    <div class="boardctl">
+      <button class="pill" onclick="gmkReset(false)">重开</button>
+      <button class="pill" onclick="gmkReset(true)">让他先</button>
+    </div>
     <div class="chatrow"><input id="gmkChat" placeholder="跟他说句话…" maxlength="300"><button class="pill" id="gmkChatBtn">发送</button></div>
   </div>
 
   <!-- 象棋 -->
   <div id="vXq" class="hide">
-    <div class="ctrl">
-      <button class="pill" onclick="xqReset(false)">重开</button>
-      <button class="pill" onclick="xqReset(true)">让他执红</button>
-      <span class="status" id="xqStatus"></span>
-    </div>
-    <canvas id="xqC"></canvas>
+    <div class="turnrow"><span class="status" id="xqStatus"></span></div>
+    <div class="boardcard"><canvas id="xqC"></canvas></div>
     <div class="him"><div class="av">🐰</div><div class="hb" id="xqSay"></div></div>
     <div class="her"><div class="av" data-herav>🌸</div><div class="hb" id="xqMe"></div></div>
+    <div class="boardctl">
+      <button class="pill" onclick="xqReset(false)">重开</button>
+      <button class="pill" onclick="xqReset(true)">让他执红</button>
+    </div>
     <div class="chatrow"><input id="xqChat" placeholder="跟他说句话…" maxlength="300"><button class="pill" id="xqChatBtn">发送</button></div>
   </div>
 
   <!-- 围棋 -->
   <div id="vGo" class="hide">
-    <div class="ctrl">
-      <div class="seg"><button id="go9" class="on" onclick="goSize(9)">9路</button><button id="go13" onclick="goSize(13)">13路</button><button id="go19" onclick="goSize(19)">19路</button></div>
-      <button class="pill" onclick="goReset(false)">重开</button>
-      <button class="pill" onclick="goReset(true)">让他执黑</button>
-      <button class="pill" onclick="goPass()">停一手</button>
+    <div class="turnrow">
       <span class="status" id="goStatus"></span>
+      <div class="seg"><button id="go9" class="on" onclick="goSize(9)">9路</button><button id="go13" onclick="goSize(13)">13路</button><button id="go19" onclick="goSize(19)">19路</button></div>
     </div>
-    <canvas id="goC"></canvas>
-    <div class="gocaps" id="goCaps"></div>
+    <div class="boardcard"><canvas id="goC"></canvas><div class="gocaps" id="goCaps"></div></div>
     <div class="him"><div class="av">🐰</div><div class="hb" id="goSay"></div></div>
     <div class="her"><div class="av" data-herav>🌸</div><div class="hb" id="goMe"></div></div>
+    <div class="boardctl">
+      <button class="pill" onclick="goPass()">停一手</button>
+      <button class="pill" onclick="goReset(false)">重开</button>
+      <button class="pill" onclick="goReset(true)">让他执黑</button>
+    </div>
     <div class="chatrow"><input id="goChat" placeholder="跟他说句话…" maxlength="300"><button class="pill" id="goChatBtn">发送</button></div>
   </div>
 
@@ -323,10 +432,10 @@ body:not(.at-home) #gHead{display:none}
       <div id="bookList"><div class="emptyb">书架空着 —— 添一本,和他一起读</div></div>
     </div>
     <div id="reader" class="hide">
-      <div class="ctrl"><button class="pill" onclick="closeReader()">书架</button><button class="pill hide" id="bkNotesBtn" onclick="openNotesPage('note')">批注</button><button class="pill hide" id="bkChapBtn" onclick="openNotesPage('chap')">章评</button><span class="status" id="pgInfo"></span></div>
-      <div class="page" id="pageBox"></div>
+      <div class="ctrl rdtop"><button class="pill hide" id="bkNotesBtn" onclick="openNotesPage('note')">批注</button><button class="pill hide" id="bkChapBtn" onclick="openNotesPage('chap')">章评</button></div>
+      <div class="pagecard" id="pageCard"><div class="pmeta" id="pgInfo"></div><div class="page" id="pageBox"></div></div>
       <div id="bkNotePop" class="bknotepop hide"></div>
-      <div class="ctrl" style="justify-content:center;margin-top:10px"><button class="pill" onclick="turn(-1)">上一页</button><button class="pill" onclick="turn(1)">下一页</button></div>
+      <div class="ctrl pager"><button class="pill" onclick="turn(-1)">‹ 上一页</button><span class="sp"></span><button class="pill" onclick="turn(1)">下一页 ›</button></div>
       <div class="him"><div class="av">🐰</div><div class="hb" id="bkSay"></div></div>
       <div class="her"><div class="av" data-herav>🌸</div><div class="hb" id="bkMe"></div></div>
       <div class="chatrow"><input id="bkChat" placeholder="聊聊这一页…(什么都不填直接发 = 让他说说)" maxlength="300"><button class="pill" id="bkChatBtn">发送</button></div>
@@ -360,15 +469,16 @@ body:not(.at-home) #gHead{display:none}
       <div id="stList"><div class="emptyb">还没有故事 —— 开一个,让他讲给你听</div></div>
     </div>
     <div id="stPlay" class="hide">
-      <div class="ctrl"><button class="pill" onclick="stClose()">故事架</button><span class="status" id="stInfo"></span><button class="pill" id="stVoiceBtn" onclick="stVoiceToggle()" title="念给我听">🔈</button><button class="pill hide" id="stUndoBtn" onclick="stUndo()">撤回</button><button class="pill hide" id="stEndBtn" onclick="stEnd()">收个尾</button></div>
-      <div class="strecap hide" id="stRecap"></div>
+      <div class="ctrl sttop"><span class="status" id="stInfo"></span><span class="sp"></span><button class="pill" id="stVoiceBtn" onclick="stVoiceToggle()" title="念给我听">🔈</button>
+        <div class="stmw"><button class="pill" id="stMenuBtn" onclick="stMenu()">⋯</button><div class="stmenu hide" id="stMenu"><button class="hide" id="stUndoBtn" onclick="stMenu(false);stUndo()">撤回</button><button class="hide" id="stEndBtn" onclick="stMenu(false);stEnd()">收个尾</button></div></div></div>
+      <div class="strecap hide" id="stRecap" onclick="this.classList.toggle('open')"></div>
       <div class="ststat hide" id="stStat"></div>
       <div class="stlog" id="stLog"></div>
       <div class="him hide" id="stThink" style="margin:0 0 10px"><div class="av">🐰</div><div class="hb thinking">他在写…</div></div>
       <div class="stopts" id="stOpts"></div>
       <div id="stInputRow">
-        <div class="ctrl" style="margin-bottom:8px" id="stDiceRow"><button class="pill" id="stDice" onclick="stRoll()">🎲 掷骰</button><span class="status" id="stDiceHint" style="margin-left:0">不掷的话,发送时替你掷</span><button class="pill" style="margin-left:auto" onclick="stSend('',true)">这步他替我走</button></div>
-        <div class="chatrow" id="stAdvRow"><input id="stChat" placeholder="你要做什么?(也可以点上面的路)" maxlength="300"><button class="pill" id="stChatBtn">发送</button></div>
+        <div class="ctrl" id="stDiceRow"><span class="status" id="stDiceHint" style="margin-left:0">不掷的话,发送时替你掷</span><button class="pill" style="margin-left:auto" onclick="stSend('',true)">这步他替我走</button></div>
+        <div class="chatrow" id="stAdvRow"><button class="pill" id="stDice" onclick="stRoll()" title="掷骰">🎲</button><input id="stChat" placeholder="你要做什么?(也可以点上面的路)" maxlength="300"><button class="pill" id="stChatBtn">发送</button></div>
         <div id="stRelayRow" class="hide">
           <textarea id="stRelay" class="tq" rows="4" placeholder="接着写一段(几十字到几百字都行)…" maxlength="800"></textarea>
           <div class="ctrl"><button class="pill" onclick="stSend('(你接着写)')">这段让他写</button><button class="pill accent" style="margin-left:auto" id="stRelayBtn">接上</button></div>
@@ -386,13 +496,11 @@ body:not(.at-home) #gHead{display:none}
 
   <!-- 塔罗 -->
   <div id="vTarot" class="hide">
-    <div class="ctrl">
-      <div class="seg"><button id="sOne" class="on" onclick="tarotSpread('one')">单张指引</button><button id="sThree" onclick="tarotSpread('three')">过去·现在·未来</button></div>
-      <button class="pill accent" id="drawBtn" onclick="tarotDraw()">洗牌抽牌</button>
-    </div>
+    <div class="seg"><button id="sOne" class="on" onclick="tarotSpread('one')">单张指引</button><button id="sThree" onclick="tarotSpread('three')">过去·现在·未来</button></div>
     <textarea class="tq" id="tq" rows="2" placeholder="想问他什么?(可以不写,让他随便看看)"></textarea>
-    <div class="tcards" id="tcards"></div>
-    <div style="text-align:center;font-size:12px;color:var(--muted)" id="tarotHint"></div>
+    <div class="ttable"><div class="tcards" id="tcards"></div>
+    <div style="text-align:center;font-size:12px;color:var(--muted)" id="tarotHint"></div></div>
+    <button class="pill accent tdraw" id="drawBtn" onclick="tarotMain()">洗牌抽牌</button>
     <div class="reading hide" id="reading"></div>
     <div class="him hide" id="tarotThink"><div class="av">🐰</div><div class="hb thinking">他在看牌…</div></div>
   </div>
@@ -442,8 +550,8 @@ let view='home';
 function go(v){
   view=v;
   for(const k in VIEWS)document.getElementById(VIEWS[k]).classList.toggle('hide',k!==v);
-  document.getElementById('title').textContent=TITLES[v];
   document.body.classList.toggle('at-home',v==='home');window.scrollTo(0,0);
+  navSync();
   if(v==='ttt'){OPP==='guan'?qtEnter(tMode==='ultimate'?'ultimate':'ttt'):tttReset(false)}
   if(v==='gomoku'){OPP==='guan'?qtEnter('gomoku'):gmkInit()}
   if(v==='xiangqi'){OPP==='guan'?qtEnter('xiangqi'):xqReset(false)}
@@ -452,7 +560,37 @@ function go(v){
   if(v==='story'){if(!stCur)refreshStories()}
   if(v==='home')qtBannerCheck();
 }
-document.getElementById('backBtn').onclick=()=>{view==='home'?location.href='/':go('home')};
+// 顶栏: 返回键带上回到哪、标题跟着书名/故事名走、棋盘右上角是对手
+function vis(id){return !document.getElementById(id).classList.contains('hide')}
+function navSync(){
+  let back='‹ 游戏室',t=TITLES[view]||'和他玩';
+  if(view==='book'){
+    if(vis('notesPage')){back='‹ 读书';t=curBook?curBook.title:'书房'}
+    else if(vis('reader')){back='‹ 书架';t=curBook?curBook.title:'书房'}
+    else t='书架';
+  }
+  if(view==='story'){
+    if(vis('stPlay')){back='‹ 故事架';t=stCur?stCur.title:'文游'}
+    else t='故事架';
+  }
+  document.getElementById('backBtn').textContent=back;
+  document.getElementById('title').textContent=t;
+  const chip=document.getElementById('oppChip');
+  chip.classList.toggle('hide',!QT_BOARD_VIEWS[view]);
+  chip.textContent=(OPP==='guan'?'官端的他':'家里的他')+' ⇄';
+}
+function oppSwap(){
+  const nv=OPP==='guan'?'home':'guan';
+  if(!confirm('换成'+(nv==='guan'?'官端的他':'家里的他')+'来下?这一局会重新摆。'))return;
+  setOpp(nv);navSync();
+}
+document.getElementById('backBtn').onclick=()=>{
+  if(view==='home'){location.href='/';return}
+  if(view==='book'&&vis('notesPage')){closeNotesPage();return}
+  if(view==='book'&&vis('reader')){closeReader();return}
+  if(view==='story'&&vis('stPlay')){stClose();return}
+  go('home');
+};
 
 // ═══ 共用: 胜负判定 ═══
 const LINES=[[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
@@ -589,12 +727,12 @@ function gmkReset(himFirst){
   if(himFirst){OPP==='guan'?qtSetBusy(true):himMoveGmk()}
 }
 function gmkDraw(){
-  const size=Math.min(window.innerWidth*0.92,520),dpr=window.devicePixelRatio||1;
+  const size=Math.min(window.innerWidth-52,508),dpr=window.devicePixelRatio||1;
   cv.width=size*dpr;cv.height=size*dpr;cv.style.width=size+'px';cv.style.height=size+'px';
   cx.setTransform(dpr,0,0,dpr,0,0);
   const cell=size/(N+1);
   const isDark=matchMedia('(prefers-color-scheme:dark)').matches;
-  cx.fillStyle=isDark?'#4a4234':'#e8c88f';cx.fillRect(0,0,size,size);
+  cx.fillStyle=isDark?'#4a4234':'#E6CFA3';cx.fillRect(0,0,size,size);
   cx.strokeStyle=isDark?'rgba(0,0,0,.5)':'rgba(61,57,41,.55)';cx.lineWidth=1;
   for(let i=1;i<=N;i++){
     cx.beginPath();cx.moveTo(cell,i*cell);cx.lineTo(N*cell,i*cell);cx.stroke();
@@ -610,7 +748,7 @@ function gmkDraw(){
     if(gb[i]==='X'){g.addColorStop(0,'#555');g.addColorStop(1,'#111')}
     else{g.addColorStop(0,'#fff');g.addColorStop(1,'#cfcabb')}
     cx.beginPath();cx.arc(x,y,rad,0,7);cx.fillStyle=g;cx.fill();
-    if(i===gLast){cx.beginPath();cx.arc(x,y,rad*0.3,0,7);cx.strokeStyle='#d97757';cx.lineWidth=2;cx.stroke()}
+    if(i===gLast){cx.beginPath();cx.arc(x,y,rad*0.3,0,7);cx.strokeStyle='#B35C4D';cx.lineWidth=2;cx.stroke()}
   }
 }
 window.addEventListener('resize',()=>{if(view==='gomoku')gmkDraw()});
@@ -674,6 +812,20 @@ function tarotClear(){
   document.getElementById('reading').classList.add('hide');
   document.getElementById('tarotThink').classList.add('hide');
   document.getElementById('tarotHint').textContent='';
+  tarotBtn();
+}
+// 底下那颗大按钮: 抽牌 → 一张张翻 → 再抽一次
+function tarotBtn(){
+  const b=document.getElementById('drawBtn');
+  b.textContent=!drawn.length?'洗牌抽牌':flipped<drawn.length?(drawn.length>1?'翻开下一张':'翻开这张'):'再抽一次';
+}
+function tarotMain(){
+  if(readingBusy)return;
+  if(drawn.length&&flipped<drawn.length){
+    const el=[...document.querySelectorAll('#tcards .tcard')].find(x=>!x.classList.contains('flip'));
+    if(el){el.click();return}
+  }
+  tarotDraw();
 }
 function tarotDraw(){
   if(readingBusy)return;
@@ -706,10 +858,12 @@ function tarotDraw(){
       if(el.classList.contains('flip'))return;
       el.classList.add('flip');
       if(++flipped===drawn.length)setTimeout(tarotRead,650);
+      tarotBtn();
     };
     host.appendChild(el);
   });
   document.getElementById('tarotHint').textContent='点牌翻开';
+  tarotBtn();
 }
 async function tarotRead(){
   readingBusy=true;
@@ -809,11 +963,11 @@ function xqStatusUpdate(){
   else el.textContent=OPP==='guan'?'等他在官端落子…':'他在想…';
 }
 function xqDraw(){
-  const size=Math.min(window.innerWidth*0.92,440),cell=size/9,h=cell*10,dpr=window.devicePixelRatio||1;
+  const size=Math.min(window.innerWidth-52,440),cell=size/9,h=cell*10,dpr=window.devicePixelRatio||1;
   xcv.width=size*dpr;xcv.height=h*dpr;xcv.style.width=size+'px';xcv.style.height=h+'px';
   xctx.setTransform(dpr,0,0,dpr,0,0);
   const dark=matchMedia('(prefers-color-scheme:dark)').matches;
-  xctx.fillStyle=dark?'#4a4234':'#e8c88f';xctx.fillRect(0,0,size,h);
+  xctx.fillStyle=dark?'#4a4234':'#E6CFA3';xctx.fillRect(0,0,size,h);
   const ln=dark?'rgba(0,0,0,.55)':'rgba(61,57,41,.6)';
   xctx.strokeStyle=ln;xctx.lineWidth=1;
   const X=c=>cell*0.5+c*cell,Y=r=>cell*0.5+r*cell;
@@ -835,7 +989,7 @@ function xqDraw(){
   const rad=cell*0.44;
   if(xqLast)for(const i of xqLast){ // 上一步: 起点小点 + 落点描边(描边画在子底下,先画)
     const[r,c]=map(i);
-    if(!xb[i]){xctx.beginPath();xctx.arc(X(c),Y(r),3.2,0,7);xctx.fillStyle='#d97757';xctx.fill()}
+    if(!xb[i]){xctx.beginPath();xctx.arc(X(c),Y(r),3.2,0,7);xctx.fillStyle='#B35C4D';xctx.fill()}
   }
   for(let i=0;i<90;i++){
     const p=xb[i];if(!p)continue;
@@ -849,13 +1003,13 @@ function xqDraw(){
     xctx.fillText(XQ.PIECE_CN[p],x,y+cell*0.02);
     if(i===xqSel||(xqLast&&xqLast[1]===i)){
       xctx.beginPath();xctx.arc(x,y,rad+2,0,7);xctx.lineWidth=2;
-      xctx.strokeStyle=i===xqSel?'#d97757':'rgba(217,119,87,.75)';xctx.stroke();
+      xctx.strokeStyle=i===xqSel?'#B35C4D':'rgba(179,92,77,.75)';xctx.stroke();
     }
   }
   for(const m of xqLegalSel){
     const[r,c]=map(m[1]);
     xctx.beginPath();xctx.arc(X(c),Y(r),xb[m[1]]?rad*0.55:5.5,0,7);
-    xctx.fillStyle='rgba(217,119,87,.5)';xctx.fill();
+    xctx.fillStyle='rgba(179,92,77,.5)';xctx.fill();
   }
 }
 window.addEventListener('resize',()=>{if(view==='xiangqi')xqDraw()});
@@ -929,11 +1083,11 @@ function goStatus(){
   else el.textContent=OPP==='guan'?'等他在官端落子…':'他在想…';
 }
 function goDraw(){
-  const size=Math.min(window.innerWidth*0.92,520),dpr=window.devicePixelRatio||1,n=goN;
+  const size=Math.min(window.innerWidth-52,508),dpr=window.devicePixelRatio||1,n=goN;
   gcv.width=size*dpr;gcv.height=size*dpr;gcv.style.width=size+'px';gcv.style.height=size+'px';
   gctx.setTransform(dpr,0,0,dpr,0,0);
   const cell=size/(n+1),dark=matchMedia('(prefers-color-scheme:dark)').matches;
-  gctx.fillStyle=dark?'#4a4234':'#e8c88f';gctx.fillRect(0,0,size,size);
+  gctx.fillStyle=dark?'#4a4234':'#E6CFA3';gctx.fillRect(0,0,size,size);
   gctx.strokeStyle=dark?'rgba(0,0,0,.5)':'rgba(61,57,41,.55)';gctx.lineWidth=1;
   for(let i=1;i<=n;i++){gctx.beginPath();gctx.moveTo(cell,i*cell);gctx.lineTo(n*cell,i*cell);gctx.stroke();gctx.beginPath();gctx.moveTo(i*cell,cell);gctx.lineTo(i*cell,n*cell);gctx.stroke()}
   gctx.fillStyle=gctx.strokeStyle;
@@ -946,7 +1100,7 @@ function goDraw(){
     gctx.beginPath();gctx.arc(x,y,rad,0,7);gctx.fillStyle=g;gctx.fill();
     if(i===goLast){gctx.beginPath();gctx.arc(x,y,rad*0.32,0,7);gctx.strokeStyle='#B35C4D';gctx.lineWidth=2;gctx.stroke()}
   }
-  if(goKo>=0){const r=(goKo/n)|0,c=goKo%n;gctx.strokeStyle='rgba(217,119,87,.75)';gctx.lineWidth=1.5;gctx.strokeRect((c+1)*cell-cell*0.28,(r+1)*cell-cell*0.28,cell*0.56,cell*0.56)}
+  if(goKo>=0){const r=(goKo/n)|0,c=goKo%n;gctx.strokeStyle='rgba(179,92,77,.75)';gctx.lineWidth=1.5;gctx.strokeRect((c+1)*cell-cell*0.28,(r+1)*cell-cell*0.28,cell*0.56,cell*0.56)}
 }
 window.addEventListener('resize',()=>{if(view==='go')goDraw()});
 gcv.addEventListener('click',ev=>{
@@ -1256,10 +1410,24 @@ async function refreshBooks(){
   }catch(e){books=[]}
   const host=document.getElementById('bookList');host.innerHTML='';
   if(!books.length){host.innerHTML='<div class="emptyb">书架空着 —— 添一本,和他一起读</div>';return}
+  // 最近翻过、还没读完的那本放最上面一张大卡,其余两列书脊
+  const heroB=books.find((b,i)=>i===0&&(!b.len||(b.pos||0)<b.len*0.99));
+  let grid=null;
   for(const b of books){
-    const d=document.createElement('div');d.className='bk-item';
+    const d=document.createElement('div');
     const pct=b.len?Math.min(100,Math.round((b.pos||0)/b.len*100)):0;
-    d.innerHTML='<div class="bt"><div class="bn"></div><div class="bp">读到 '+pct+'% · 共约 '+Math.round((b.len||0)/1000)+'k 字</div></div><button class="bx">✕</button>';
+    const col=bkSpine(b),meta=(pct>=99?'读完了':'读到 '+pct+'%')+' · 约 '+Math.round((b.len||0)/1000)+'k 字';
+    if(b===heroB){
+      d.className='bk-hero';
+      d.innerHTML='<div class="bk-spine" style="background:'+col+'"></div><div class="hi"><div class="hl">最近在读</div><div class="bn"></div><div class="bkbar"><b style="width:'+pct+'%"></b></div><div class="bp">'+meta+'</div></div><button class="bk-x bx">✕</button>';
+      d.querySelector('.bk-spine').textContent=b.title||'未命名';
+      host.appendChild(d);
+    }else{
+      if(!grid){grid=document.createElement('div');grid.className='bk-grid';host.appendChild(grid)}
+      d.className='bk-tile';d.style.background=col;
+      d.innerHTML='<div class="bn"></div><div class="bkbar"><b style="width:'+pct+'%"></b></div><div class="bp">'+meta+'</div><button class="bk-x bx">✕</button>';
+      grid.appendChild(d);
+    }
     d.querySelector('.bn').textContent=b.title||'未命名';
     d.onclick=()=>openBook(b.id);
     d.querySelector('.bx').onclick=async ev=>{
@@ -1268,9 +1436,10 @@ async function refreshBooks(){
       await fetch('/api/books/'+b.id,{method:'DELETE'}).catch(()=>{});
       refreshBooks();
     };
-    host.appendChild(d);
   }
 }
+const BK_SPINES=['#B35C4D','#5F76A6','#6F9468','#8A78C0','#B0823F','#C9707C'];
+function bkSpine(b){let h=0;for(const ch of String(b.id!=null?b.id:(b.title||'')))h=(h*31+ch.charCodeAt(0))|0;return BK_SPINES[Math.abs(h)%BK_SPINES.length]}
 function paginate(text){
   const ps=[],offs=[];let i=0;
   while(i<text.length){
@@ -1299,13 +1468,14 @@ async function openBook(id){
   document.getElementById('reader').classList.remove('hide');
   say('bkSay','');
   renderPage();
+  navSync();window.scrollTo(0,0);
 }
 function closeReader(){
   curBook=null;
   document.getElementById('reader').classList.add('hide');
   document.getElementById('notesPage').classList.add('hide');
   document.getElementById('shelf').classList.remove('hide');
-  refreshBooks();
+  refreshBooks();navSync();
 }
 function escHtml(s){const d=document.createElement('div');d.textContent=s==null?'':String(s);return d.innerHTML}
 function renderPage(){
@@ -1341,7 +1511,7 @@ function renderPage(){
   cbtn.textContent='章评 '+nChap;
   cbtn.classList.toggle('hide',!nChap);
   const pct=curBook.len?Math.round(bkOffs[bkIdx]/curBook.len*100):0;
-  document.getElementById('pgInfo').textContent='《'+curBook.title+'》 '+(bkIdx+1)+'/'+bkPages.length+' 页 · '+pct+'%';
+  document.getElementById('pgInfo').innerHTML='<span>第 '+(bkIdx+1)+' / '+bkPages.length+' 页</span><span>读到 '+pct+'%</span>';
   clearTimeout(posTimer);
   posTimer=setTimeout(()=>{ // 翻页停稳 2 秒才存进度,不刷接口
     if(curBook)fetch('/api/books/'+curBook.id+'/pos',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pos:bkOffs[bkIdx]})}).catch(()=>{});
@@ -1389,12 +1559,12 @@ function openNotesPage(kind){
   document.getElementById('reader').classList.add('hide');
   document.getElementById('notesPage').classList.remove('hide');
   renderNotesPage();
-  window.scrollTo(0,0);
+  window.scrollTo(0,0);navSync();
 }
 function closeNotesPage(){
   document.getElementById('notesPage').classList.add('hide');
   document.getElementById('reader').classList.remove('hide');
-  renderPage();
+  renderPage();navSync();
 }
 function renderNotesPage(){
   const tops=bkNotes.filter(n=>!n.parent_id&&(npKind==='note'?n.pos>=0:n.pos<0))
@@ -1432,6 +1602,13 @@ function jumpToPos(pos){
   for(let i=bkOffs.length-1;i>=0;i--)if(bkOffs[i]<=pos){bkIdx=i;break}
   renderPage();
 }
+// 点书页左右两边也能翻页(点到批注、或在选字时不算)
+document.getElementById('pageCard').addEventListener('click',ev=>{
+  if(ev.target.closest('.noted'))return;
+  if(window.getSelection&&String(window.getSelection()))return;
+  const r=ev.currentTarget.getBoundingClientRect(),x=(ev.clientX-r.left)/r.width;
+  if(x<0.18)turn(-1);else if(x>0.82)turn(1);
+});
 function turn(d){
   if(!curBook)return;
   bkIdx=Math.max(0,Math.min(bkPages.length-1,bkIdx+d));
@@ -1496,10 +1673,16 @@ async function refreshStories(){
   if(!list.length){host.innerHTML='<div class="emptyb">还没有故事 —— 开一个,让他讲给你听</div>';return}
   host.innerHTML='';
   for(const s of list){
-    const d=document.createElement('div');d.className='bk-item';
-    d.innerHTML='<div class="bt"><div class="bn">'+escHtml(s.title)+(s.status==='ended'?' <span class="npn">· 讲完了</span>':'')+'</div>'
-      +'<div class="bp">'+(s.teller==='guan'?'官端的他说书 · ':'')+(s.mode==='relay'?'接龙 · ':'')+escHtml(s.world_name||'')+' · '+(s.turns||0)+' 回合'
-      +(s.teller==='guan'&&s.status==='live'?(s.ask?' · ⏳ 等他写':' · 轮到你'):'')+(s.memo?' · '+escHtml(String(s.memo).slice(0,36))+'…':'')+'</div></div>'
+    const d=document.createElement('div');d.className='bk-item st-item';
+    const chips=[];
+    if(s.world_name)chips.push('<span>'+escHtml(s.world_name)+'</span>');
+    chips.push('<span>'+(s.mode==='relay'?'接龙':'冒险')+'</span>');
+    chips.push('<span>'+(s.teller==='guan'?'官端的他说书':'家里的他说书')+'</span>');
+    chips.push('<span>'+(s.turns||0)+' 回合</span>');
+    if(s.status==='ended')chips.push('<span>讲完了</span>');
+    else if(s.teller==='guan'&&s.status==='live')chips.push(s.ask?'<span>⏳ 等他写</span>':'<span class="hot">轮到你</span>');
+    d.innerHTML='<div class="bt"><div class="bn">'+escHtml(s.title)+'</div><div class="stchips">'+chips.join('')+'</div>'
+      +(s.memo?'<div class="stmemo">'+escHtml(String(s.memo).slice(0,90))+'</div>':'')+'</div>'
       +'<button class="bx">删</button>';
     d.onclick=()=>openStory(s.id);
     d.querySelector('.bx').onclick=async ev=>{
@@ -1582,7 +1765,7 @@ function stClose(){
   document.getElementById('stPlay').classList.add('hide');
   document.getElementById('stShelf').classList.remove('hide');
   refreshStories();
-  window.scrollTo(0,0);
+  window.scrollTo(0,0);navSync();
 }
 // 他的段落: 新写的一段打字机式地浮出来(点一下直接看完);翻旧的一次到位
 function stTypewrite(el,text){
@@ -1621,7 +1804,8 @@ function stRenderState(){
   const s=stCur;if(!s)return;
   const live=s.status==='live',relay=s.mode==='relay';
   const log=s.log||[],last=log[log.length-1];
-  document.getElementById('stInfo').textContent='《'+s.title+'》 · '+(relay?'接龙 · ':'')+'第 '+(s.turns||0)+' 回合'+(live?'':' · 讲完了');
+  document.getElementById('stInfo').textContent=(s.world_name?s.world_name+' · ':'')+(relay?'接龙 · ':'')+'第 '+(s.turns||0)+' 回合'+(live?'':' · 讲完了');
+  if(view==='story')navSync();
   document.getElementById('stEndBtn').classList.toggle('hide',!live||(s.turns||0)<2);
   document.getElementById('stUndoBtn').classList.toggle('hide',log.length<2||!(last&&last.who==='him'));
   document.getElementById('stUndoBtn').textContent=last&&last.ending?'撤回结局':'撤回一步';
@@ -1653,9 +1837,17 @@ function stRenderState(){
   if(live&&!waiting&&!relay&&last&&last.who==='him'&&Array.isArray(last.options)){
     for(const o of last.options){const b=document.createElement('button');b.textContent=o;b.onclick=()=>stSend(o);opts.appendChild(b)}
   }
+  const noMenu=document.getElementById('stUndoBtn').classList.contains('hide')&&document.getElementById('stEndBtn').classList.contains('hide');
+  document.getElementById('stMenuBtn').classList.toggle('hide',noMenu);
+  if(noMenu)stMenu(false);
 }
+function stMenu(on){
+  const m=document.getElementById('stMenu');
+  m.classList.toggle('hide',on===undefined?!m.classList.contains('hide'):!on);
+}
+document.addEventListener('click',ev=>{if(!ev.target.closest('.stmw'))stMenu(false)});
 function stDiceReset(){
-  document.getElementById('stDice').textContent='🎲 掷骰';
+  document.getElementById('stDice').textContent='🎲';
   document.getElementById('stDiceHint').textContent='不掷的话,发送时替你掷';
 }
 function stRoll(){

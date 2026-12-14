@@ -135,13 +135,56 @@ body:not(.at-home) #sHead{display:none}
 .mbtns button.accent{background:var(--accent);color:#fff;font-weight:600}
 </style>
 <link rel="stylesheet" href="/theme.css">
+<style>
+/* ═══ 自习室内页: 小测验 / 拼写 / 生词本 / 陪我说 ═══ */
+.topbar .txt-btn{flex:0 0 auto;min-width:84px;text-align:left;color:var(--muted);padding-left:6px}
+.topbar .rslot{flex:0 0 auto;min-width:84px;display:flex;justify-content:flex-end;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
+/* 分段进度: 对的绿、错的陶玫、当前这题深一点 */
+.segbar{display:flex;gap:4px;margin:2px 0 16px}
+.segbar:empty{display:none}
+.segbar i{flex:1;height:5px;border-radius:5px;background:var(--chip)}
+.segbar i.ok{background:var(--good)}
+.segbar i.no{background:var(--bad)}
+.segbar i.cur{background:color-mix(in srgb,var(--accent) 55%,var(--chip))}
+.qcard{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);padding:26px 18px 22px;margin-bottom:14px;text-align:center}
+.qcard .qword,.qcard .spMean{margin:0 0 4px}
+.qcard .qread{margin-bottom:0}
+.qcard .qask{font-size:12.5px;color:var(--muted);margin-top:8px;letter-spacing:.5px}
+.qcard .spEx{margin:10px 0 0}
+.qcard .spHint{margin:12px 0 0}
+.qcard .spHint:empty{display:none}
+.qopt{border:none!important;border-radius:18px!important;padding:15px 18px!important;font-size:15.5px!important;box-shadow:var(--shadow)}
+.qopt.good{box-shadow:inset 0 0 0 1.5px var(--good),var(--shadow);background:var(--good-tint)!important}
+.qopt.bad{box-shadow:inset 0 0 0 1.5px var(--bad),var(--shadow)}
+.spRow input{border-radius:999px!important;font-size:18px!important;background:var(--card);border:none!important;box-shadow:var(--shadow);padding:13px 18px!important}
+.spRow input.good{box-shadow:inset 0 0 0 1.5px var(--good),var(--shadow)}
+.spRow input.bad{box-shadow:inset 0 0 0 1.5px var(--bad),var(--shadow)}
+.qscore{font-size:20px!important;font-weight:600}
+/* 生词本 */
+#vBook .ctrl .seg{flex:1;display:flex}
+#vBook .ctrl .seg button{flex:1}
+#vBook .ctrl .status{flex-basis:100%;margin-left:2px}
+.dayT{font-size:12.5px!important;color:var(--muted)!important;letter-spacing:1px!important;margin:18px 2px 9px!important}
+.wcard .dots i.on{background:var(--good)}
+/* 陪我说: 聊天气泡 + 小纠正卡 + 胶囊输入框 */
+.bub.her{background:#ECE3D5!important;color:var(--text)!important;border-radius:18px 18px 5px 18px!important}
+@media(prefers-color-scheme:dark){.bub.her{background:#3A332B!important}}
+.bub.him2{background:var(--his-tint)!important;border:none!important;box-shadow:none!important;border-radius:18px 18px 18px 5px!important}
+.fixchip{background:var(--accent-tint)!important;color:var(--accent)!important;border-radius:14px!important;padding:7px 12px!important}
+.fixchip::before{content:'✎ '}
+.fixchip b{color:var(--text)!important;font-family:var(--serif)}
+.chatrow{background:var(--card);border-radius:999px;box-shadow:var(--shadow);padding:5px 5px 5px 16px;align-items:center;gap:6px;bottom:calc(84px + env(safe-area-inset-bottom))!important}
+.chatrow input{border:none!important;background:transparent!important;padding:8px 2px!important;font-size:16px!important;min-width:0}
+.chatrow .pill{padding:9px 16px}
+.him .av{background-color:var(--his-tint)!important;border:none!important;box-shadow:none!important;border-radius:12px!important}
+</style>
 </head>
 <body class="at-home">
 <header class="pagehead" id="sHead"><div class="ph"><h1>自习室</h1></div><div class="seg" id="langSeg"><button id="langEn" onclick="setLang('en')">英语</button><button id="langJa" onclick="setLang('ja')">日语</button></div></header>
 <header class="topbar">
   <button class="txt-btn" id="backBtn">返回</button>
   <h1 id="title">自习室</h1>
-  <span style="width:52px"></span>
+  <span class="rslot" id="topProg"></span>
 </header>
 
 <div class="wrap">
@@ -173,7 +216,8 @@ body:not(.at-home) #sHead{display:none}
 
   <!-- 测验 -->
   <div id="vQuiz" class="hide">
-    <div class="ctrl"><span class="status" id="qProg"></span></div>
+    <span class="hide" id="qProg"></span>
+    <div class="segbar" id="qBar"></div>
     <div id="qBody"></div>
     <div class="qscore hide" id="qScore"></div>
     <div class="him hide" id="qSayRow"><div class="av"></div><div class="hb" id="qSay"></div></div>
@@ -185,7 +229,8 @@ body:not(.at-home) #sHead{display:none}
 
   <!-- 拼写 -->
   <div id="vSpell" class="hide">
-    <div class="ctrl"><span class="status" id="spProg"></span></div>
+    <span class="hide" id="spProg"></span>
+    <div class="segbar" id="spBar"></div>
     <div id="spBody"></div>
     <div class="qscore hide" id="spScore"></div>
     <div class="him hide" id="spSayRow"><div class="av"></div><div class="hb" id="spSay"></div></div>
@@ -263,7 +308,18 @@ function show(v){
   document.getElementById('vBook').classList.toggle('hide',v!=='book');
   document.body.classList.toggle('at-home',v==='home');window.scrollTo(0,0);
   document.getElementById('title').textContent=v==='quiz'?'小测验':v==='spell'?'拼写':v==='talk'?'陪我说':v==='book'?'生词本':'自习室';
+  document.getElementById('backBtn').textContent=v==='home'?'返回':'‹ 自习室';
+  document.getElementById('topProg').textContent='';
 }
+// 分段进度条: res 里 true/false 是答过的,cur 是正在答的这题
+function segBar(id,total,res){
+  const el=document.getElementById(id);
+  if(!total){el.innerHTML='';return}
+  let h='';
+  for(let i=0;i<total;i++)h+='<i class="'+(i<res.length?(res[i]?'ok':'no'):i===res.length?'cur':'')+'"></i>';
+  el.innerHTML=h;
+}
+function topProg(t){document.getElementById('topProg').textContent=t||''}
 document.getElementById('backBtn').onclick=()=>{ if(view==='home')location.href='/games.html'; else goHome(); };
 function goHome(){show('home')}
 
@@ -394,7 +450,7 @@ async function openQuiz(){
   show('quiz');
   ['qScore','qSayRow','qEndCtrl'].forEach(i=>document.getElementById(i).classList.add('hide'));
   document.getElementById('qBody').innerHTML='<div class="empty">他在出卷子…</div>';
-  document.getElementById('qProg').textContent='';
+  document.getElementById('qProg').textContent='';segBar('qBar',0);topProg('');
   try{
     const r=await fetch('/api/study/review?lang='+lang);
     const d=await r.json();
@@ -407,7 +463,7 @@ async function openQuiz(){
     }
     document.getElementById('qEndCtrl').firstElementChild.classList.remove('hide');
     const qs=[...pool].sort(()=>Math.random()-.5).slice(0,Math.min(8,pool.length));
-    quiz={qs,pool,i:0,correct:0,wrong:[]};
+    quiz={qs,pool,i:0,correct:0,wrong:[],res:[]};
     nextQ();
   }catch(e){document.getElementById('qBody').innerHTML='<div class="empty">连不上家里…</div>'}
 }
@@ -415,11 +471,12 @@ function nextQ(){
   if(quiz.i>=quiz.qs.length)return endQuiz();
   const q=quiz.qs[quiz.i];
   document.getElementById('qProg').textContent=(quiz.i+1)+' / '+quiz.qs.length;
+  topProg((quiz.i+1)+' / '+quiz.qs.length);segBar('qBar',quiz.qs.length,quiz.res);
   const others=quiz.pool.filter(w=>w.id!==q.id).sort(()=>Math.random()-.5).slice(0,3);
   const opts=[q,...others].sort(()=>Math.random()-.5);
   const el=document.getElementById('qBody');
-  el.innerHTML='<div class="qword">'+esc(q.word)+'</div>'
-    +(q.reading?'<div class="qread">'+esc(q.reading)+'</div>':'<div class="qread"></div>');
+  el.innerHTML='<div class="qcard"><div class="qword">'+esc(q.word)+'</div>'
+    +(q.reading?'<div class="qread">'+esc(q.reading)+'</div>':'')+'<div class="qask">是什么意思?</div></div>';
   opts.forEach(o=>{
     const b=document.createElement('button');
     b.className='qopt';b.textContent=o.meaning;
@@ -435,12 +492,13 @@ async function answer(btn,right,q){
     [...document.querySelectorAll('.qopt')].forEach(b=>{if(b.textContent===q.meaning)b.classList.add('good')});
     quiz.wrong.push(q.word);
   }else quiz.correct++;
+  quiz.res.push(!!right);segBar('qBar',quiz.qs.length,quiz.res);
   fetch('/api/study/mark',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:q.id,know:right})}).catch(()=>{});
   setTimeout(()=>{qLock=false;quiz.i++;nextQ()},right?600:1400);
 }
 async function endQuiz(){
   document.getElementById('qBody').innerHTML='';
-  document.getElementById('qProg').textContent='';
+  document.getElementById('qProg').textContent='';topProg('');
   const sc=document.getElementById('qScore');
   sc.textContent=quiz.qs.length+' 题对了 '+quiz.correct+' 题';
   sc.classList.remove('hide');
@@ -465,7 +523,7 @@ async function openSpell(){
   show('spell');
   ['spScore','spSayRow','spEndCtrl'].forEach(i=>document.getElementById(i).classList.add('hide'));
   document.getElementById('spBody').innerHTML='<div class="empty">他在挑要默的词…</div>';
-  document.getElementById('spProg').textContent='';
+  document.getElementById('spProg').textContent='';segBar('spBar',0);topProg('');
   try{
     const r=await fetch('/api/study/review?lang='+lang);
     const d=await r.json();
@@ -487,6 +545,8 @@ function nextSp(){
   const q=spell.qs[spell.i];
   spell.hints=0;
   document.getElementById('spProg').textContent=(spell.i+1)+' / '+spell.qs.length;
+  if(!spell.res)spell.res=[];
+  topProg((spell.i+1)+' / '+spell.qs.length);segBar('spBar',spell.qs.length,spell.res);
   // 例句里的词挖成空 —— 挖不掉就不放例句,免得把答案递出去
   let ex='';
   if(q.example){
@@ -495,9 +555,9 @@ function nextSp(){
     else if(lang!=='en'&&q.example.includes(q.word))ex=q.example.split(q.word).join('＿＿');
   }
   document.getElementById('spBody').innerHTML=
-    '<div class="spMean">'+esc(q.meaning)+'</div>'
+    '<div class="qcard"><div class="spMean">'+esc(q.meaning)+'</div>'
     +(ex?'<div class="spEx">'+esc(ex)+'</div>':'')
-    +'<div class="spHint" id="spHint"></div>'
+    +'<div class="spHint" id="spHint"></div></div>'
     +'<div class="spRow"><input id="spIn" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="'+(lang==='en'?'把单词拼出来':'把这个词写出来')+'"></div>'
     +'<div class="spFb" id="spFb"></div>'
     +'<div class="spCtl"><button class="pill" onclick="spHintMore()">提示一下</button>'
@@ -539,11 +599,12 @@ function spCheck(){
     spell.wrong.push(q.word);
   }
   fetch('/api/study/mark',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:q.id,know:right})}).catch(()=>{});
+  spell.res.push(!!right);segBar('spBar',spell.qs.length,spell.res);
   setTimeout(()=>{spLock=false;spell.i++;nextSp()},right?900:2200);
 }
 async function endSpell(){
   document.getElementById('spBody').innerHTML='';
-  document.getElementById('spProg').textContent='';
+  document.getElementById('spProg').textContent='';topProg('');
   const sc=document.getElementById('spScore');
   sc.textContent=spell.qs.length+' 个词默对了 '+spell.correct+' 个';
   sc.classList.remove('hide');
