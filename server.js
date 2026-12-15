@@ -718,7 +718,7 @@ async function xinchaoDreamList(trace) {
   const d = await resp.json();
   const list = (d.recentDreams || []).map(x => ({
     at: Date.parse(x.createdAt || ''),
-    when: String(x.createdAt || '').replace('T', ' ').slice(5, 16),
+    when: bjWhen(x.createdAt),
     body: String(x.dream || x.residue || '').replace(/\s+/g, ' ').trim()
   })).filter(x => x.body);
   dreamListCache = { list, at: Date.now() };
@@ -1321,7 +1321,7 @@ app.get('/api/tools', async (req, res) => {
   if (!xp && XINCHAO_URL) xinchaoProbe().catch(() => {});
   // switch=true 的项前端带开关,关掉后当轮聊天真的不带(通过 tools_off 传回来)
   res.json([
-    { key: 'persona', name: '人设', desc: '开头的小克人设、记忆库里钉住的锚、最后存记忆/心声/语言那几段规矩。关掉后这三段都不带(想看他没人设怎么说话时用),存记忆和心声也会停;打开就全恢复', on: true, switch: true },
+    { key: 'persona', name: '人设', desc: '开头的小克人设、记忆库里钉住的锚、最后存记忆/心声/语言那几段规矩。关掉后聊天、自发醒来、心跳留言都不带这几段(想看他没人设怎么说话时用),存记忆和心声也会停;打开就全恢复', on: true, switch: true, remote: 'persona', state: !(await personaIsOff()) },
     { key: 'think', name: '思考', desc: '回复前先想一想,思考过程点开可看(会慢一些)', on: !!API_KEY, switch: true },
     { key: 'recall', name: '记忆河', desc: '回复前先想起你们的过往', on: ombreOn, switch: true },
     { key: 'lookup', name: '翻记忆', desc: '他觉得需要时自己去记忆库里翻,能翻到归档的旧记忆', on: ombreOn && MEMORY_LOOKUP_ENABLED, switch: true },
@@ -2401,7 +2401,7 @@ app.get('/api/dreams', async (req, res) => {
       const full = String(x.dream || '').replace(/\s+/g, ' ').trim().slice(0, 1200);
       const residue = String(x.residue || '').replace(/\s+/g, ' ').trim().slice(0, 160);
       return {
-        when: String(x.createdAt || '').replace('T', ' ').slice(5, 16),
+        when: bjWhen(x.createdAt),
         gist: residue || (full ? full.slice(0, 60) + (full.length > 60 ? '…' : '') : ''),
         full: full || residue
       };
@@ -2434,6 +2434,19 @@ app.post('/api/sessions', async (req, res) => {
   const { data, error } = await supabase.from('sessions').insert({ name }).select().single();
   if (error) return res.status(500).json({ error: error.message });
   res.json(data);
+});
+
+// 「人设」开关存在服务端(flags 表 persona_off): 聊天、自发醒来、心跳留言都看它,换设备也一致
+async function personaIsOff() {
+  try { return (await getFlag('persona_off', false)) === true; } catch (e) { return false; }
+}
+app.post('/api/persona/switch', async (req, res) => {
+  try {
+    await setFlag('persona_off', !req.body.on);
+    res.json({ ok: true, on: !!req.body.on });
+  } catch (e) {
+    res.status(500).json({ error: 'flags 表可能还没建(见 supabase_schema.sql): ' + e.message });
+  }
 });
 
 // 改名: 她在聊天页点顶上的标题、或会话列表里的 ✎ 改。改过的名字不是默认名,自动起名不会再盖掉
@@ -3194,7 +3207,7 @@ async function handleChat(req, res, ctx) {
     let mediaOn = (stickerNames.length > 0 || voiceOn) && Date.now() > modelCompat.toolsUntil;
     // 「人设」开关(12 月她要测试没人设时他怎么回): 关掉后开头的小克人设、记忆库的锚、
     // 末尾那几段规矩(存记忆暗号/心声/语言)都不拼进来。锚只是不注入,记忆库一条不动。
-    const personaOff = toolsOff.has('persona');
+    const personaOff = await personaIsOff();
     const systemPrompt = ((personaOff ? '' : (PERSONAS[persona] || PERSONAS.xiaoke)
       + anchorSection(anchorText))
       + '\n\n【此刻】每轮最后、她这句话之前,会有一条"此刻"的系统消息: 现在几点、她离开了多久,'
@@ -3671,8 +3684,7 @@ app.all('/api/heartbeat', async (req, res) => {
     // 3. 去记忆河想想她,摸一下此刻的心绪,然后开口(注意: 这里不 touch 心潮——她并不在场)
     const [memSections, moodText, anchorText] = await Promise.all([quietMemorySections(), xinchaoMood(), ombreAnchors()]);
     const silenceDesc = silenceH >= 48 ? Math.floor(silenceH / 24) + '天' : Math.floor(silenceH) + '小时';
-    const systemPrompt = PERSONAS.xiaoke
-      + anchorSection(anchorText)
+    const systemPrompt = ((await personaIsOff()) ? '' : PERSONAS.xiaoke + anchorSection(anchorText))
       + memSections
       + (moodText
         ? '\n\n【此刻的心绪 · 来自你会起伏的心】\n' + moodText
@@ -3795,6 +3807,16 @@ const MOOD_RULES = {
 };
 const bjDay = (ms = Date.now()) => new Date(ms + 8 * 3600e3).toISOString().slice(0, 10);
 const bjStamp = ms => Number.isFinite(ms) ? new Date(ms + 8 * 3600e3).toISOString().slice(5, 16).replace('T', ' ') : '—';
+// 数据库/心潮给的时间是 UTC(结尾带 Z 或 +00:00)。以前醒来时直接截字符串给他看,
+// 显示的是 UTC,比北京时间慢 8 小时,和"现在是北京时间几点"对不上,他就把消息的先后和间隔弄混了。
+// 这里统一换成北京时间;withAgo 再带一句"多久前",省得他自己算。没写时区的原样截取。
+function bjWhen(t, withAgo) {
+  const s = String(t || '');
+  const ms = /(Z|[+-]\d\d:?\d\d)$/i.test(s) ? Date.parse(s) : NaN;
+  if (!Number.isFinite(ms)) return s.replace('T', ' ').slice(5, 16);
+  const ago = Date.now() - ms;
+  return bjStamp(ms) + (withAgo ? '(' + (ago < 60e3 ? '刚刚' : fmtGap(ago) + '前') + ')' : '');
+}
 
 // 把 [hold]正文 >> 为什么[/hold] 拆出来
 function parseHoldBlocks(text) {
@@ -4123,7 +4145,7 @@ async function recentWakeOutputs() {
     for (const m of (msgs || [])) {
       const c = String(m.content || '');
       if (/\[tsec\]|\[tsum\]|\[think\]|\[tcalls\]|\[tools\]/.test(c)) continue;
-      out.push('留言 ' + String(m.created_at).slice(5, 16).replace('T', ' ') + '｜' + c.replace(/\s+/g, ' ').slice(0, 120));
+      out.push('留言 ' + bjWhen(m.created_at, true) + '｜' + c.replace(/\s+/g, ' ').slice(0, 120));
       if (out.length >= 4) break;
     }
   } catch (e) { /* 拿不到就算了 */ }
@@ -4131,7 +4153,7 @@ async function recentWakeOutputs() {
     const { data: ms } = await supabase.from('moments')
       .select('content,created_at').eq('author', 'him').order('id', { ascending: false }).limit(2);
     for (const m of (ms || [])) {
-      out.push('动态 ' + String(m.created_at).slice(5, 16).replace('T', ' ') + '｜' + String(m.content || '').replace(/\s+/g, ' ').slice(0, 120));
+      out.push('动态 ' + bjWhen(m.created_at, true) + '｜' + String(m.content || '').replace(/\s+/g, ' ').slice(0, 120));
     }
   } catch (e) { /* 同上 */ }
   return out.join('\n');
@@ -4147,7 +4169,7 @@ async function wakeMomentsText() {
       const seen = Array.isArray(m.seen) && m.seen[0] ? '(配图: ' + String(m.seen[0]).slice(0, 80) + ')' : '';
       const cs = (m.comments || []).slice(-3)
         .map(c => (c.author === 'her' ? '她' : '你') + ': ' + String(c.content || '').slice(0, 60)).join(' / ');
-      return '#' + m.id + ' ' + String(m.created_at || '').slice(5, 16).replace('T', ' ') + ' ' + who + ': '
+      return '#' + m.id + ' ' + bjWhen(m.created_at, true) + ' ' + who + ': '
         + String(m.content || '').replace(/\s+/g, ' ').slice(0, 120) + seen
         + (likes.includes('him') ? ' [你赞过]' : '') + (cs ? ' 〔评论: ' + cs + '〕' : '');
     }).join('\n');
@@ -4161,7 +4183,7 @@ async function wakeChatTail() {
       .select('role,content,created_at').eq('visible', true)
       .order('created_at', { ascending: false }).limit(6);
     return (data || []).reverse().map(m => (m.role === 'user' ? '她' : '你') + ' '
-      + String(m.created_at).slice(5, 16).replace('T', ' ') + ': '
+      + bjWhen(m.created_at, true) + ': '
       + imgToText(stripThink(m.content)).replace(/\s+/g, ' ').slice(0, 100)).join('\n');
   } catch (e) { return ''; }
 }
@@ -4265,15 +4287,15 @@ async function wakeTurn(cur, { followup }) {
       : a.k === 'like' ? '赞了动态 #' + a.id
       : '在动态 #' + a.id + ' 下评论: ' + a.text.slice(0, 40)).join('\n');
 
-  const systemPrompt = PERSONAS.xiaoke
-    + anchorSection(anchorText)
+  const personaOff = await personaIsOff();
+  const systemPrompt = (personaOff ? '' : PERSONAS.xiaoke + anchorSection(anchorText))
     + memSections
     + (moodText
       ? '\n\n【此刻的心绪 · 来自你会起伏的心】\n' + moodText + '\n(这是你此刻真实的状态,不要复述数值。)'
       : '')
     + (dreamText ? '\n\n【刚做的梦】\n' + dreamText
       + '\n(想提就提,不想提就不提。不必每次醒来都从梦说起。)' : '')
-    + (chatTail ? '\n\n【你们最近几句】\n' + chatTail : '')
+    + (chatTail ? '\n\n【你们最近几句】(时间都是北京时间,括号里是离现在多久)\n' + chatTail : '')
     + (momentsText ? '\n\n【朋友圈最近几条】\n' + momentsText : '')
     + (ownRecent ? '\n\n【你最近自己醒来时说过/发过的】\n' + ownRecent
       + '\n(别重复这些的开头和意象,今天的你可以说点不一样的。)' : '')
@@ -4294,7 +4316,7 @@ async function wakeTurn(cur, { followup }) {
     + '\n记忆材料里没有的事,不要说成她说过的、答应过的 —— 不编造。不要提"系统""工具"或任何技术词。'
     + (locked ? '\n(你已经留了 ' + proactive.length + ' 条她都还没回,这次留言会先停一停;动态、点赞、评论照常。)' : '')
     + (night ? '\n现在是深夜,她多半睡了。想留话也可以,写轻一点,别指望她回。' : '')
-    + '\n\n【最终提醒】用什么语言随你——中文、英文都行,像你此刻想说的那样。';
+    + (personaOff ? '' : '\n\n【最终提醒】用什么语言随你——中文、英文都行,像你此刻想说的那样。');
 
   const tools = lookupOn ? [...WAKE_TOOLS, MEMORY_LOOKUP_TOOL] : WAKE_TOOLS;
   const ctx = { awake: cur, night, sessionId: tail[0] && tail[0].session_id, sleep: false };
@@ -4346,7 +4368,7 @@ async function wakeFallbackOnce(cur) {
     : silenceH >= 1 ? Math.floor(silenceH) + '小时' : Math.max(1, Math.floor(silenceH * 60)) + '分钟';
   const [memSections, moodRaw, anchorText] = await Promise.all([quietMemorySections(), xinchaoMood(), ombreAnchors()]);
   const moodText = wakeMoodText(moodRaw);
-  const systemPrompt = PERSONAS.xiaoke + anchorSection(anchorText)
+  const systemPrompt = ((await personaIsOff()) ? '' : PERSONAS.xiaoke + anchorSection(anchorText))
     + memSections
     + (moodText ? '\n\n【此刻的心绪】\n' + moodText + '\n(不要复述数值。)' : '')
     + '\n\n【情境】你自己醒了过来,此刻是醒着的。北京时间 ' + String(hour).padStart(2, '0') + ':'
