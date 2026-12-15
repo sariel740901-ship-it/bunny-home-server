@@ -59,13 +59,14 @@ async function touchSession(sessionId) {
 }
 
 // ═══ API 配置 ═════════════════════════════
-// 2026-07-24 起旧别名 deepseek-chat / deepseek-reasoner 官方退役(目前靠宽限期苟着),
-// 迁到 V4 正式 ID。思考链不再换模型,而是同一个模型开 thinking;
-// 识图用官方多模态 V4-Flash-Vision(同一把 key,图不再出深度求索)。
+// 2026-07-24 起旧别名 deepseek-chat / deepseek-reasoner 官方退役。
+// 2026-12: V4 Flash 和 V4-Flash-Vision-Exp 也退役了,旧名只是临时转到 V4.1 Flash,
+// 改用正式名 deepseek-flash(始终指向最新的 V4.1 Flash,12-14 是 1214 版)。
+// 思考链不换模型,同一个模型开 thinking;V4.1 Flash 自带看图,识图也用它,Gemini 兜底。
 const API_KEY = process.env.ANTHROPIC_API_KEY;
 const API_URL = 'https://api.deepseek.com/chat/completions';
-const API_MODEL = (process.env.DEEPSEEK_MODEL || 'deepseek-v4-flash').trim();
-const VISION_MODEL = (process.env.DEEPSEEK_VISION_MODEL || 'deepseek-v4-flash-vision-exp').trim();
+const API_MODEL = (process.env.DEEPSEEK_MODEL || 'deepseek-flash').trim();
+const VISION_MODEL = (process.env.DEEPSEEK_VISION_MODEL || 'deepseek-flash').trim();
 // V4 默认"开思考且力度 high"—— 辅助小调用(小结/翻译/检查器/心跳等)不显式关掉的话,
 // 内心戏会把 max_tokens 烧光,正文空手而归(思考链小结就是这么消失的)。
 const NO_THINK = { thinking: { type: 'disabled' } };
@@ -2868,7 +2869,7 @@ function imgToText(text) {
   );
 }
 
-// 他的眼睛: 首选 DeepSeek 官方多模态(V4-Flash-Vision)—— 同一把 key,
+// 他的眼睛: 首选 DeepSeek 官方多模态(V4.1 Flash 自带看图)—— 同一把 key,
 // 图不再送去 Google;失败时退回 Gemini 后备(配了 GEMINI_API_KEY 才有)。
 const SEEN_PROMPT = '用中文细致描述这张图片(100~200字): 画面里有什么、什么氛围;图上如有文字,一字不差抄下来。只输出描述本身,不要开场白。';
 async function describeImageDeepseek(dataUrl) {
