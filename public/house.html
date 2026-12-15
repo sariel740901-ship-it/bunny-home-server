@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1.0,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#F7F3EC" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1C1A17" media="(prefers-color-scheme: dark)">
+<script src="/skin.js"></script>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png">
@@ -102,7 +103,7 @@ body{font-family:-apple-system,'PingFang SC','HarmonyOS Sans SC','MiSans',BlinkM
 .write textarea:focus{border-color:var(--accent)}
 .write .row{display:flex;align-items:center;gap:10px;margin-top:8px;font-size:12px;color:var(--muted)}
 .write .row label{display:flex;align-items:center;gap:5px;cursor:pointer}
-.write .row button{margin-left:auto;border:none;border-radius:999px;background:var(--accent);color:#fff;font-size:12.5px;padding:7px 16px;cursor:pointer;font-family:inherit}
+.write .row button{margin-left:auto;border:none;border-radius:999px;background:var(--accent);color:var(--on-accent,#fff);font-size:12.5px;padding:7px 16px;cursor:pointer;font-family:inherit}
 .write .row button:disabled{opacity:.5;cursor:default}
 .write .hint{font-size:11px;color:var(--muted);margin-top:6px;line-height:1.6}
 .empty{color:var(--muted);font-size:12.5px;font-style:italic;font-family:var(--serif)}
@@ -116,6 +117,7 @@ body{font-family:-apple-system,'PingFang SC','HarmonyOS Sans SC','MiSans',BlinkM
 .tabbar a .dot.show{display:block}
 </style>
 <link rel="stylesheet" href="/theme.css">
+<link rel="stylesheet" href="/silver.css">
 </head>
 <body>
 <header class="pagehead"><div class="ph"><h1>他的小屋</h1><div class="sub" id="houseSub"></div></div></header>

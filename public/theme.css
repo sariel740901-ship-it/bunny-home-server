@@ -36,7 +36,7 @@ body{background:var(--bg);color:var(--text);-webkit-font-smoothing:antialiased}
 
 /* 按钮: 胶囊 */
 .pill{border-radius:999px!important;border:none!important;background:var(--chip);padding:8px 15px}
-.pill.accent{background:var(--accent)!important;color:#fff}
+.pill.accent{background:var(--accent)!important;color:var(--on-accent,#fff)}
 .seg{border-radius:999px!important}
 .seg button{border-radius:999px!important}
 
