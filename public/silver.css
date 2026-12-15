@@ -1,0 +1,114 @@
+/* 银环蝶影: 黑底、银灰字、半透明的玻璃卡片。只在 <html data-theme="silver"> 时生效 (见 skin.js)。
+   每页在自己的样式和 theme.css 后面引入。暖纸主题一行都不受影响。 */
+html[data-theme="silver"]{
+  color-scheme:dark;background:#000;
+  --bg:#050608;--bg2:#0C0E12;--card:rgba(17,19,25,.78);--text:#E9ECF0;--muted:#9AA2AE;--border:rgba(255,255,255,.12);
+  --accent:#D6DDE7;--accent-deep:#F3F6FA;--accent-tint:rgba(214,221,231,.13);--on-accent:#0A0B0F;--chip:rgba(255,255,255,.075);
+  --her:#E8EBF0;--her-deep:#C8CED9;--his:#B6C3DA;--his-tint:rgba(182,195,218,.13);--name:#C2CCDD;
+  --xiaoke:#E8EBF0;--xiaoke-deep:#C8CED9;--claude:#B6C3DA;--claude-deep:#DCE3EF;
+  --good:#A8C7B0;--good-tint:rgba(168,199,176,.13);--bad:#E6A69C;
+  --dream-bg:linear-gradient(135deg,rgba(40,44,57,.72),rgba(20,22,30,.72));--dream-border:rgba(255,255,255,.1);--dream-text:#D7DCE7;
+  --serif:'Cormorant Garamond','Lora','Songti SC','Noto Serif SC',Georgia,serif;
+  --shadow:0 0 0 1px rgba(255,255,255,.055),0 10px 30px rgba(0,0,0,.55);
+  --topbar:rgba(4,5,8,.56);
+  --ubub:rgba(34,37,46,.86);--ubub-text:#EEF1F5;
+  --his-bub:rgba(20,22,28,.82);--his-bub-text:#E9ECF0;--his-bub-border:rgba(255,255,255,.1);
+  --glass:rgba(5,6,9,.56);--glass-card:rgba(22,24,31,.62);--glass-edge:rgba(255,255,255,.13);--glass-line:rgba(255,255,255,.08);
+  --glass-shadow:0 1px 0 rgba(255,255,255,.08) inset,0 10px 34px rgba(0,0,0,.6);
+  /* 记忆星河自己的几个色 */
+  --ink:#E9ECF0;--mute:#9AA2AE;--acc:#D6DDE7
+}
+html[data-theme="silver"] body{background:transparent!important;color:var(--text)}
+html[data-theme="silver"] ::selection{background:rgba(214,221,231,.3)}
+
+/* ── 背景层: 丝绸 + 星尘 + 四角星 + 蝴蝶 (skin.js 放进 body 最前面) ── */
+#silverSky{position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden;contain:strict;
+  background:radial-gradient(120% 90% at 30% 25%,#14161b 0%,#07080b 55%,#000 100%)}
+#silverSky canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#silverSky .sv-silk{opacity:.95}
+#silverSky.nogl .sv-silk{display:none}
+#silverSky .sv-dust{opacity:.8}
+.sv-star{position:absolute;width:var(--s,10px);height:var(--s,10px);margin:calc(var(--s,10px) / -2) 0 0 calc(var(--s,10px) / -2);
+  opacity:0;animation:svTw 6s ease-in-out infinite;
+  background:radial-gradient(circle,rgba(255,255,255,.95) 0,rgba(235,240,248,.35) 12%,rgba(235,240,248,0) 30%)}
+.sv-star::before,.sv-star::after{content:'';position:absolute;left:50%;top:0;width:1.3px;height:100%;margin-left:-.65px;border-radius:1px;
+  background:linear-gradient(rgba(255,255,255,0),#fff 50%,rgba(255,255,255,0))}
+.sv-star::after{transform:rotate(90deg)}
+@keyframes svTw{0%,100%{opacity:0;transform:scale(.35) rotate(0)}50%{opacity:var(--o,.8);transform:scale(1) rotate(18deg)}}
+
+/* 白蝴蝶: 偶尔从屏幕一边飞到另一边, 其余时间不在 */
+.sv-fly{position:absolute;left:0;top:0;width:34px;height:34px;opacity:0;will-change:transform,opacity}
+.sv-fly.f1{animation:svPath1 46s linear infinite;animation-delay:6s}
+.sv-fly.f2{animation:svPath2 63s linear infinite;animation-delay:27s}
+.sv-bf{position:absolute;inset:0;perspective:90px;transform:rotate(72deg)}
+.sv-fly.f2 .sv-bf{transform:rotate(-104deg)}
+.sv-w{position:absolute;top:25%;width:50%;height:50%;background:center/100% 100% no-repeat;animation:svFlap .34s ease-in-out infinite alternate}
+.sv-w.r{left:50%;transform-origin:0 50%}
+.sv-w.l{left:0;transform-origin:100% 50%;animation-name:svFlapL}
+.sv-bf b{position:absolute;left:50%;top:27%;width:1.6px;height:40%;margin-left:-.8px;border-radius:1px;background:rgba(228,233,240,.95)}
+@keyframes svFlap{from{transform:rotateY(0)}to{transform:rotateY(68deg)}}
+@keyframes svFlapL{from{transform:rotateY(0)}to{transform:rotateY(-68deg)}}
+@keyframes svPath1{
+  0%{opacity:0;transform:translate(-14vw,74vh) rotate(-6deg)}
+  3%{opacity:.8}
+  14%{transform:translate(22vw,58vh) rotate(8deg)}
+  28%{transform:translate(48vw,66vh) rotate(-10deg)}
+  42%{transform:translate(76vw,44vh) rotate(6deg)}
+  52%{opacity:.8}
+  56%{opacity:0;transform:translate(112vw,30vh) rotate(0)}
+  100%{opacity:0;transform:translate(112vw,30vh)}}
+@keyframes svPath2{
+  0%{opacity:0;transform:translate(110vw,22vh) rotate(4deg)}
+  3%{opacity:.7}
+  16%{transform:translate(70vw,34vh) rotate(-8deg)}
+  30%{transform:translate(42vw,24vh) rotate(10deg)}
+  44%{transform:translate(12vw,40vh) rotate(-4deg)}
+  48%{opacity:.7}
+  52%{opacity:0;transform:translate(-16vw,52vh) rotate(0)}
+  100%{opacity:0;transform:translate(-16vw,52vh)}}
+@media(prefers-reduced-motion:reduce){.sv-star{animation:none;opacity:var(--o,.6)}.sv-fly{display:none}}
+
+/* ── 开屏 ── */
+html[data-theme="silver"] #splash{background:#000}
+#splash .sv-splash-silk{position:absolute;inset:0;width:100%;height:100%}
+#splash .sv-zodiac{position:absolute;left:0;right:0;top:calc(env(safe-area-inset-top) + 18px);overflow:hidden;white-space:nowrap;pointer-events:none;
+  font:15px/1 'Noto Sans Symbols 2','Apple Symbols','Segoe UI Symbol',serif;color:rgba(235,240,248,.6);letter-spacing:2px;
+  -webkit-mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent);mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent);
+  animation:svIn 1.4s ease .3s both}
+@keyframes svIn{from{opacity:0}to{opacity:1}}
+#splash .sv-zodiac span{display:inline-block;animation:svRoll 40s linear infinite}
+@keyframes svRoll{to{transform:translateX(-50%)}}
+html[data-theme="silver"] #splash .splash-word{top:auto;bottom:calc(14% + env(safe-area-inset-bottom))}
+html[data-theme="silver"] #splash .splash-en{background-image:linear-gradient(100deg,#8E97A6 0%,#FFFFFF 42%,#B9C3D2 70%,#7F8898 100%);filter:drop-shadow(0 0 14px rgba(230,236,246,.35))}
+html[data-theme="silver"] #splash .splash-line{background:linear-gradient(90deg,transparent,rgba(235,240,248,.85),transparent)}
+
+/* ── 聊天页 ── */
+html[data-theme="silver"] .app{background:transparent!important}
+html[data-theme="silver"] .topbar h1,html[data-theme="silver"] .side .stitle,html[data-theme="silver"] .drawer .dtitle{font-family:var(--serif);letter-spacing:.6px}
+html[data-theme="silver"] .side .stitle{font-size:21px}
+html[data-theme="silver"] .drawer .dtitle{font-size:19px}
+html[data-theme="silver"] .bubble.user{border:1px solid rgba(255,255,255,.09);box-shadow:0 1px 0 rgba(255,255,255,.05) inset}
+html[data-theme="silver"] body.his-flat .bubble.assistant{text-shadow:0 1px 10px rgba(0,0,0,.65)}
+html[data-theme="silver"] .empty{font-family:var(--serif);font-style:italic;font-size:27px}
+html[data-theme="silver"] .tg i::after{background:#E9ECF0}
+html[data-theme="silver"] .tg input:checked+i::after{background:#0A0B0F}
+html[data-theme="silver"] .drawer-mask{background:rgba(0,0,0,.45)}
+html[data-theme="silver"] #bgH,html[data-theme="silver"] #bgRow{display:none}
+html[data-theme="silver"] .avgrid .av{background-color:#0C0E12}
+
+/* ── 各内页 ── */
+html[data-theme="silver"] .pagehead h1{font-size:34px;font-weight:600;letter-spacing:.8px}
+html[data-theme="silver"] .tabbar{box-shadow:0 0 0 1px rgba(255,255,255,.07),0 10px 30px rgba(0,0,0,.6)!important}
+html[data-theme="silver"] .tabbar a.on{color:var(--accent-deep)!important}
+html[data-theme="silver"] .sec,html[data-theme="silver"] .gcard,html[data-theme="silver"] .bk-item,html[data-theme="silver"] .wcard{
+  backdrop-filter:blur(14px) saturate(140%);-webkit-backdrop-filter:blur(14px) saturate(140%)}
+/* 游戏室 / 书房里那几处原来只在系统暗色下才换的颜色 */
+html[data-theme="silver"] .page,html[data-theme="silver"] .stp{background:rgba(20,22,29,.86)}
+html[data-theme="silver"] .pagecard{background:rgba(20,22,29,.9);color:var(--text)}
+html[data-theme="silver"] .sth{background:rgba(40,44,54,.9)}
+html[data-theme="silver"] .tfront{background:#E6E9EE;border-color:#9AA2AE}
+html[data-theme="silver"] .tback{background:#101218;border-color:rgba(255,255,255,.2)}
+/* 自习室里她的气泡 */
+html[data-theme="silver"] .bub.her{background:rgba(40,44,54,.92)!important}
+/* 记忆星河: 底色换成纯黑 */
+html[data-theme="silver"][data-nosky] body{background:radial-gradient(120% 80% at 50% 45%,#15171c 0%,#08090c 50%,#000 100%)!important}
