@@ -2436,6 +2436,15 @@ app.post('/api/sessions', async (req, res) => {
   res.json(data);
 });
 
+// 改名: 她在聊天页点顶上的标题、或会话列表里的 ✎ 改。改过的名字不是默认名,自动起名不会再盖掉
+app.patch('/api/sessions/:id', async (req, res) => {
+  const name = String((req.body || {}).name || '').replace(/\s+/g, ' ').trim().slice(0, 30);
+  if (!name) return res.status(400).json({ error: '名字是空的' });
+  const { data, error } = await supabase.from('sessions').update({ name }).eq('id', req.params.id).select().single();
+  if (error) return res.status(500).json({ error: error.message });
+  res.json(data);
+});
+
 app.delete('/api/sessions/:id', async (req, res) => {
   await supabase.from('messages').delete().eq('session_id', req.params.id);
   const { error } = await supabase.from('sessions').delete().eq('id', req.params.id);
