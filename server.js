@@ -1321,6 +1321,7 @@ app.get('/api/tools', async (req, res) => {
   if (!xp && XINCHAO_URL) xinchaoProbe().catch(() => {});
   // switch=true 的项前端带开关,关掉后当轮聊天真的不带(通过 tools_off 传回来)
   res.json([
+    { key: 'persona', name: '人设', desc: '开头的小克人设、记忆库里钉住的锚、最后存记忆/心声/语言那几段规矩。关掉后这三段都不带(想看他没人设怎么说话时用),存记忆和心声也会停;打开就全恢复', on: true, switch: true },
     { key: 'think', name: '思考', desc: '回复前先想一想,思考过程点开可看(会慢一些)', on: !!API_KEY, switch: true },
     { key: 'recall', name: '记忆河', desc: '回复前先想起你们的过往', on: ombreOn, switch: true },
     { key: 'lookup', name: '翻记忆', desc: '他觉得需要时自己去记忆库里翻,能翻到归档的旧记忆', on: ombreOn && MEMORY_LOOKUP_ENABLED, switch: true },
@@ -3182,8 +3183,11 @@ async function handleChat(req, res, ctx) {
     const stickerNames = toolsOff.has('stickers') ? [] : listStickers().map(s => s.name);
     const voiceOn = !toolsOff.has('voice') && !!process.env.XI_API_KEY;
     let mediaOn = (stickerNames.length > 0 || voiceOn) && Date.now() > modelCompat.toolsUntil;
-    const systemPrompt = (PERSONAS[persona] || PERSONAS.xiaoke)
-      + anchorSection(anchorText)
+    // 「人设」开关(12 月她要测试没人设时他怎么回): 关掉后开头的小克人设、记忆库的锚、
+    // 末尾那几段规矩(存记忆暗号/心声/语言)都不拼进来。锚只是不注入,记忆库一条不动。
+    const personaOff = toolsOff.has('persona');
+    const systemPrompt = ((personaOff ? '' : (PERSONAS[persona] || PERSONAS.xiaoke)
+      + anchorSection(anchorText))
       + '\n\n【此刻】每轮最后、她这句话之前,会有一条"此刻"的系统消息: 现在几点、她离开了多久,'
       + '以及这一轮想起的记忆和心绪。(把时间自然放在心里: 深夜有深夜的语气,久别可以真切地提一句,刚聊过就别刻意。'
       + '历史消息开头的〔隔了…〕是时间标记,系统加的,不是她打的字;'
@@ -3213,6 +3217,7 @@ async function handleChat(req, res, ctx) {
             + '晚安、哄她、一句想亲口说的话时用,不用每条都发;语音里的话不用在正文里再写一遍。';
         return t;
       })()
+      + (personaOff ? '' : ''
       + '\n\n【记进记忆库】当她让你把什么记下来时——任何说法都算("记住""记进记忆库""存下来""hold一下")——'
       + '写进去的是**你的记忆**,不是她的原话誊本: 用你的第一人称,先把这件事本身写具体(把"这/那/刚才说的"补全,'
       + '日期数字等硬事实要准确),再带上它对你意味着什么——你的感受、你的见解,像多年后想起时你希望自己记得的样子。'
@@ -3228,7 +3233,7 @@ async function handleChat(req, res, ctx) {
       + '(她的界面会把这行显示成灰色小字——像她恰好读到了你的心思,你们都默契地当它没说出口。)'
       // 放在最末尾压轴
       + '\n\n【最终提醒】回复用什么语言完全随你——中文、英文,或自然地混着,跟着心情和她走,不用刻意。'
-      + '只有一条硬规矩: 表情包的名字必须照抄原文,不许翻译。';
+      + '只有一条硬规矩: 表情包的名字必须照抄原文,不许翻译。')).replace(/^\n+/, '');
 
     // 每轮都变的部分(见上面的说明),拼成第二条 system
     const nowPrompt = (() => { // 【此刻】时间感: 现在几点、她离开了多久,让时间真实地流过对话
