@@ -78,11 +78,32 @@ body.hasav .wcard .wnote::before{content:'';display:inline-block;width:16px;heig
 .wcard.open .hint{display:none}
 .empty{color:var(--muted);font-size:12.5px;font-style:italic;font-family:var(--serif);padding:12px 2px}
 
+/* 今日单词: 选择题卡片 */
+.secT .dseg{margin-left:auto;padding:2px;font-family:-apple-system,'PingFang SC',sans-serif}
+.secT .dseg button{font-size:11.5px;padding:4px 9px;letter-spacing:0}
+.wcard.qc{cursor:default}
+.wcard.qc.done{cursor:pointer}
+.wcard .wq{font-size:17px;font-weight:600;line-height:1.5}
+.wcard .qtip{font-size:11.5px;color:var(--muted);margin-top:6px}
+.copts{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:11px}
+.copts.long{grid-template-columns:1fr}
+.copt{border:1px solid var(--border);background:var(--bg2);color:var(--text);border-radius:12px;padding:10px 12px;font-size:14px;line-height:1.45;text-align:left;cursor:pointer;font-family:inherit;transition:transform .12s,background .2s,border-color .2s,color .2s}
+.copts:not(.long) .copt{text-align:center;font-family:var(--serif);font-size:16px;font-weight:600}
+.copt:active{transform:scale(.97)}
+.copt.good{border-color:var(--good);color:var(--good);background:var(--good-tint,transparent);font-weight:600}
+.copt.bad{border-color:var(--bad);color:var(--bad);text-decoration:line-through}
+.copt.dim{opacity:.45}
+.wcard.qc.done .copts{pointer-events:none}
+.wcard .wans{font-family:var(--serif);font-size:19px;font-weight:600;margin-top:10px}
+.wcard .wans small{font-family:inherit;font-size:12.5px;font-weight:400;color:var(--muted);margin-left:8px}
+.wcard .qres{font-size:12px;margin-top:9px;font-weight:600}
+.wcard .qres.ok{color:var(--good)}.wcard .qres.no{color:var(--bad)}
 /* 测验 */
 .qword{font-family:var(--serif);font-size:30px;font-weight:600;text-align:center;margin:26px 0 4px}
 .qread{text-align:center;font-size:13px;color:var(--muted);margin-bottom:20px}
 .qopt{display:block;width:100%;text-align:left;background:var(--card);border:1px solid var(--border);border-radius:13px;box-shadow:var(--shadow);padding:13px 15px;margin-bottom:10px;font-size:14.5px;cursor:pointer;font-family:inherit;color:var(--text)}
 .qopt:active{transform:scale(.985)}
+.qopt.qw{text-align:center;font-family:var(--serif);font-size:17px;font-weight:600}
 .qopt.good{border-color:var(--good);color:var(--good);font-weight:600}
 .qopt.bad{border-color:var(--bad);color:var(--bad)}
 .qscore{text-align:center;font-family:var(--serif);font-size:17px;margin:26px 0 8px}
@@ -209,7 +230,7 @@ body:not(.at-home) #sHead{display:none}
       <button onclick="openSpell()">拼写</button>
       <button class="accent" onclick="openTalk()">陪我说</button>
     </div>
-    <div class="secT">今日单词 <span class="muted" id="wHint">点开卡片看意思</span></div>
+    <div class="secT">今日单词 <div class="seg dseg" id="dirSeg"><button data-d="w2m" onclick="setDir('w2m')">英→中</button><button data-d="m2w" onclick="setDir('m2w')">中→英</button><button data-d="mix" onclick="setDir('mix')">混着</button></div></div>
     <div id="wordList"><div class="empty">他在备课…</div></div>
     <div class="him hide" id="homeSayRow"><div class="av"></div><div class="hb" id="homeSay"></div></div>
   </div>
@@ -307,6 +328,9 @@ function esc(s){const d=document.createElement('div');d.textContent=s==null?'':S
 let lang=localStorage.getItem('bunny_study_lang')||'en';
 let todayWords=[];
 let view='home';
+// 选择题方向: w2m 看外语选中文 · m2w 看中文选外语 · mix 一题一换
+let qdir=localStorage.getItem('bunny_study_dir')||'mix';
+let reviewPool=[];
 
 function show(v){
   view=v;
@@ -336,6 +360,7 @@ function setLang(l){
   lang=l;localStorage.setItem('bunny_study_lang',l);
   document.getElementById('langEn').classList.toggle('on',l==='en');
   document.getElementById('langJa').classList.toggle('on',l==='ja');
+  dirLabels();
   loadWords();
 }
 
@@ -360,7 +385,67 @@ function renderWords(){
   const el=document.getElementById('wordList');
   if(!todayWords.length){el.innerHTML='<div class="empty">他在备课…</div>';return}
   el.innerHTML='';
-  todayWords.forEach(w=>el.appendChild(wordCard(w)));
+  const quiz=optPool().length>=4; // 词太少凑不齐四个选项时, 还是翻卡片
+  todayWords.forEach((w,i)=>el.appendChild(quiz?choiceCard(w,dirFor(i)):wordCard(w)));
+}
+
+// ── 选择题: 英选中 / 中选英 ──
+function shuffle(a){a=[...a];for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
+function nrm(s){return String(s||'').replace(/\s+/g,' ').trim().toLowerCase()}
+function optPool(){const m=new Map();for(const x of [...todayWords,...reviewPool])if(x&&x.word&&x.meaning&&!m.has(x.id))m.set(x.id,x);return [...m.values()]}
+function dirFor(i){return qdir==='mix'?(i%2?'m2w':'w2m'):qdir}
+function pickOpts(w,d,pool){
+  const key=d==='w2m'?'meaning':'word',seen=new Set([nrm(w[key])]),out=[];
+  for(const o of shuffle((pool||optPool()).filter(x=>x.id!==w.id))){const k=nrm(o[key]);if(!k||seen.has(k))continue;seen.add(k);out.push(o);if(out.length>=3)break}
+  return shuffle([w,...out]);
+}
+function langWord(){return lang==='ja'?'日':'英'}
+function dirLabels(){
+  const L=langWord();
+  document.querySelectorAll('#dirSeg button').forEach(b=>{
+    b.textContent=b.dataset.d==='w2m'?L+'→中':b.dataset.d==='m2w'?'中→'+L:'混着';
+    b.classList.toggle('on',b.dataset.d===qdir);
+  });
+}
+function setDir(d){qdir=d;localStorage.setItem('bunny_study_dir',d);dirLabels();renderWords()}
+function choiceCard(w,d){
+  const c=document.createElement('div');
+  c.className='wcard qc';c.dataset.id=w.id;
+  const head=d==='w2m'
+    ?'<span class="ww">'+esc(w.word)+'</span>'+(w.reading?'<span class="wr">'+esc(w.reading)+'</span>':'')
+    :'<span class="wq">'+esc(w.meaning)+'</span>';
+  c.innerHTML='<div class="wrow">'+head+dots(w.familiarity)+'</div>'
+    +'<div class="qtip">'+(d==='w2m'?'选出它的中文意思':'选出对应的'+(lang==='ja'?'日语':'英文'))+'</div>'
+    +'<div class="copts'+(d==='w2m'?' long':'')+'"></div>'
+    +'<div class="wbody">'+(d==='w2m'?'<div class="wm">'+esc(w.meaning)+'</div>'
+      :'<div class="wans">'+esc(w.word)+(w.reading?'<small>'+esc(w.reading)+'</small>':'')+'</div>')
+    +'<div class="qres"></div>'
+    +(w.example?'<div class="wex">'+esc(w.example)+'</div>':'')
+    +(w.example_zh?'<div class="wexzh">'+esc(w.example_zh)+'</div>':'')
+    +(w.note?'<div class="wnote">'+esc(w.note)+'</div>':'')+'</div>';
+  const box=c.querySelector('.copts');
+  pickOpts(w,d).forEach(o=>{
+    const b=document.createElement('button');
+    b.className='copt';b.dataset.id=o.id;
+    b.textContent=d==='w2m'?o.meaning:o.word;
+    b.onclick=ev=>{
+      ev.stopPropagation();
+      if(c.classList.contains('done'))return;
+      const right=o.id===w.id;
+      c.classList.add('done','open');
+      box.querySelectorAll('.copt').forEach(x=>{
+        if(+x.dataset.id===+w.id)x.classList.add('good');
+        else if(x===b)x.classList.add('bad');
+        else x.classList.add('dim');
+      });
+      const r=c.querySelector('.qres');
+      r.className='qres '+(right?'ok':'no');r.textContent=right?'对啦 ✓':'记一下, 下次就会了';
+      markId(w.id,right);
+    };
+    box.appendChild(b);
+  });
+  c.onclick=()=>{if(c.classList.contains('done'))c.classList.toggle('open')};
+  return c;
 }
 
 // ── 生词本: 学过的全部词,按天分组 ──
@@ -429,6 +514,7 @@ function renderStats(s){
   renderRing();
 }
 async function loadWords(){
+  reviewPool=[];
   document.getElementById('wordList').innerHTML='<div class="empty">他在备课…(第一次会摘新词,稍等)</div>';
   try{
     const r=await fetch('/api/study/words?lang='+lang);
@@ -436,17 +522,24 @@ async function loadWords(){
     if(!d.ok){document.getElementById('wordList').innerHTML='<div class="empty">'+esc(d.error||'自习室的灯没亮…')+'</div>';return}
     todayWords=d.words||[];
     renderWords();renderStats(d.stats);
+    // 选项要从她学过的别的词里挑: 拿复习清单当题库 (拿不到就只用今天的词)
+    const l0=lang;
+    fetch('/api/study/review?lang='+lang).then(r=>r.json()).then(v=>{
+      if(lang!==l0)return;
+      const before=optPool().length;reviewPool=(v&&v.words)||[];
+      if(before<4&&optPool().length>=4)renderWords();
+    }).catch(()=>{});
   }catch(e){
     document.getElementById('wordList').innerHTML='<div class="empty">连不上家里…稍等再试。</div>';
   }
 }
-async function mark(ev,id,know){
-  ev.stopPropagation();
+function mark(ev,id,know){ev.stopPropagation();return markId(id,know)}
+async function markId(id,know){
   try{
     const r=await fetch('/api/study/mark',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,know:!!know})});
     const d=await r.json();
     if(d.ok){
-      for(const w of [...todayWords,...allWords].filter(x=>x.id===id))w.familiarity=d.familiarity;
+      for(const w of [...todayWords,...allWords,...reviewPool].filter(x=>x.id===id))w.familiarity=d.familiarity;
       document.querySelectorAll('.wcard[data-id="'+id+'"] .dots').forEach(el=>{el.outerHTML=dots(d.familiarity)});
       renderStats();
     }
@@ -481,14 +574,16 @@ function nextQ(){
   const q=quiz.qs[quiz.i];
   document.getElementById('qProg').textContent=(quiz.i+1)+' / '+quiz.qs.length;
   topProg((quiz.i+1)+' / '+quiz.qs.length);segBar('qBar',quiz.qs.length,quiz.res);
-  const others=quiz.pool.filter(w=>w.id!==q.id).sort(()=>Math.random()-.5).slice(0,3);
-  const opts=[q,...others].sort(()=>Math.random()-.5);
+  const d=dirFor(quiz.i);
+  const opts=pickOpts(q,d,quiz.pool);
   const el=document.getElementById('qBody');
-  el.innerHTML='<div class="qcard"><div class="qword">'+esc(q.word)+'</div>'
-    +(q.reading?'<div class="qread">'+esc(q.reading)+'</div>':'')+'<div class="qask">是什么意思?</div></div>';
+  el.innerHTML=d==='w2m'
+    ?'<div class="qcard"><div class="qword">'+esc(q.word)+'</div>'
+      +(q.reading?'<div class="qread">'+esc(q.reading)+'</div>':'')+'<div class="qask">是什么意思?</div></div>'
+    :'<div class="qcard"><div class="spMean">'+esc(q.meaning)+'</div><div class="qask">用'+(lang==='ja'?'日语':'英语')+'怎么说?</div></div>';
   opts.forEach(o=>{
     const b=document.createElement('button');
-    b.className='qopt';b.textContent=o.meaning;
+    b.className='qopt'+(d==='m2w'?' qw':'');b.textContent=d==='w2m'?o.meaning:o.word;b.dataset.id=o.id;
     b.onclick=()=>answer(b,o.id===q.id,q);
     el.appendChild(b);
   });
@@ -498,7 +593,7 @@ async function answer(btn,right,q){
   if(qLock)return;qLock=true;
   btn.classList.add(right?'good':'bad');
   if(!right){
-    [...document.querySelectorAll('.qopt')].forEach(b=>{if(b.textContent===q.meaning)b.classList.add('good')});
+    [...document.querySelectorAll('.qopt')].forEach(b=>{if(+b.dataset.id===+q.id)b.classList.add('good')});
     quiz.wrong.push(q.word);
   }else quiz.correct++;
   quiz.res.push(!!right);segBar('qBar',quiz.qs.length,quiz.res);
