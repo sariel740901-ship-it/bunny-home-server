@@ -287,7 +287,9 @@ body.hide-os .os{display:none}
 .think>summary::-webkit-details-marker{display:none}
 .think>summary:hover{color:var(--text)}
 .think svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
-.think .tk-l{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.think .tk-l{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;min-width:0;line-height:1.45;word-break:break-word}
+.think>summary{align-items:flex-start}.think>summary>svg,.think .tk-s,.think .tk-ar{margin-top:2px}
+.think[open] .tk-l{-webkit-line-clamp:unset;display:block}
 .think .tk-s{flex-shrink:0;opacity:.75;white-space:nowrap}
 .think .tk-ar{flex-shrink:0;transition:transform .15s;opacity:.7}
 .think[open] .tk-ar{transform:rotate(90deg)}

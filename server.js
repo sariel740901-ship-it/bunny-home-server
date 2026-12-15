@@ -2661,6 +2661,15 @@ async function deepseekChatStream(body, onDelta, signal) {
   }
   return result(false);
 }
+// 思考链小结: 模型偶尔还是写长,这里兜底 —— 去引号和句末标点,超过 20 字就在标点处截短
+function shortThinkSum(t) {
+  t = String(t || '').replace(/[\r\n]+/g, ' ').replace(/^[\s"'“”‘’「」]+|[\s"'“”‘’「」]+$/g, '').replace(/[。.！!]+$/, '').trim();
+  const chars = Array.from(t);
+  if (chars.length <= 20) return t;
+  const head = chars.slice(0, 20).join('');
+  const cut = Math.max(head.lastIndexOf('，'), head.lastIndexOf(','), head.lastIndexOf('、'), head.lastIndexOf('；'), head.lastIndexOf(' '));
+  return cut >= 8 ? head.slice(0, cut) : chars.slice(0, 18).join('') + '…';
+}
 // 存进消息里的标记: [tsum]小结[/tsum][think]原思考[/think] 开头,接着是本轮工具调用:
 // 新消息是 [tcalls]JSON明细[/tcalls],旧消息是 [tools]名字 · 名字[/tools]。
 // 拼上下文/反思/朗读时都要剥掉。
@@ -3413,16 +3422,17 @@ async function handleChat(req, res, ctx) {
           headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + API_KEY },
           body: JSON.stringify({
             model: API_MODEL, ...NO_THINK,
-            max_tokens: 160,
+            max_tokens: 60,
             temperature: 0.3,
             messages: [
-              { role: 'system', content: '下面是一个 AI 在回复恋人之前的内心思考。把它压缩成一句中文小结,30~70字,用他的第一人称"我",保留最关键的判断和情绪,不要评论,不要引号,不要开场白。' },
+              // 12 月她说小结太长、手机上一行露不全 —— 现在压到一个短句,完整思考点开看
+              { role: 'system', content: '下面是一个 AI 在回复恋人之前的内心思考。把它压成一个很短的中文短句,不超过15个字,用他的第一人称"我",只留最关键的那个念头或情绪,不要评论,不要引号,不要句号,不要开场白。' },
               { role: 'user', content: reasoning.slice(0, 4000) }
             ]
           })
         });
         const sdata = await sresp.json();
-        if (sresp.ok) thinkSum = String(sdata.choices?.[0]?.message?.content || '').trim();
+        if (sresp.ok) thinkSum = shortThinkSum(sdata.choices?.[0]?.message?.content);
         else console.error('think summary http ' + sresp.status + ': ' + JSON.stringify(sdata).slice(0, 200));
       } catch (e) { console.error('think summary skipped:', e.message); }
     }
