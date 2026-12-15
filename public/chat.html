@@ -593,6 +593,11 @@ if(String(decor.kAv||'').startsWith('emoji:'))decor.kAv='none';
 if(String(decor.myAv||'').startsWith('emoji:'))decor.myAv='none';
 if(!decor.title)decor.title='Bunny Home';
 function saveDecor(){try{localStorage.setItem(DECOR_KEY,JSON.stringify(decor))}catch(e){}}
+// 「人设」开关以前存在本机,现在挪到服务端: 本机关过的,打开页面时替她同步过去一次
+if(decor.tools&&decor.tools.persona===!1){
+  fetch('/api/persona/switch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({on:!1})})
+    .then(r=>{if(r.ok){delete decor.tools.persona;saveDecor()}}).catch(()=>{});
+}
 // 改版成 Claude 的样子: 你的气泡默认换成浅米色。以前一直是默认橙色的,跟着换;自己挑过别的颜色的不动。
 // 橙色还在装扮里,想要随时点回去。
 if(!decor.v2){if(decor.myBub==='#d97757')decor.myBub='default';decor.v2=1;saveDecor();}
@@ -760,13 +765,13 @@ async function loadTools(){
       if(t.switch&&t.on){
         const lb=document.createElement('label');lb.className='tg tg-sm';
         const ck=document.createElement('input');ck.type='checkbox';
-        if(t.remote==='wake'){
-          // 服务端开关: 引擎是从外面敲门的,得在服务端真正拦住
+        if(t.remote==='wake'||t.remote==='persona'){
+          // 服务端开关: 引擎是从外面敲门的,得在服务端真正拦住;人设也存服务端,醒来和聊天才对得上
           ck.checked=t.state!==!1;
           ck.onchange=async()=>{
             ck.disabled=!0;
             try{
-              const r=await fetch('/api/wake/switch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({on:ck.checked})});
+              const r=await fetch('/api/'+t.remote+'/switch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({on:ck.checked})});
               if(!r.ok)throw 0;
             }catch(e){ck.checked=!ck.checked;alert('开关没拨动 — flags 表可能还没建(跑一下 supabase_schema.sql 里第 6 段)');}
             ck.disabled=!1;
