@@ -151,12 +151,37 @@ async function ombreSearch(query, trace) {
         text: ombreItemText(it)
       };
     }).filter(h => h.text);
+    await attachWhen(hits);
     return { hits, semantic };
   } catch (e) {
     console.error('ombre recall skipped:', e.message);
     if (trace) trace.err = '记忆库没连上: ' + e.message;
     return null;
   }
+}
+// 记忆河给的每条记忆标上大概是什么时候记下的。OB 的 /api/search 不带日期,
+// 就拿记忆星图/自然浮现共用的那份清单(10 分钟缓存)按 id 对上。清单一时拿不到就不标,不耽误聊天。
+// 以前一条都不标,九月的"国庆后搬成都"读起来就像这几天的事。
+async function attachWhen(hits) {
+  if (!hits || !hits.length) return hits;
+  let list = null;
+  try {
+    list = await Promise.race([ombreBucketList(), new Promise(r => setTimeout(() => r(null), 2500))]);
+  } catch (e) { list = null; }
+  if (!Array.isArray(list)) return hits;
+  const byId = new Map(list.filter(b => b && b.id != null).map(b => [String(b.id), b]));
+  for (const h of hits) {
+    const b = h.id && byId.get(h.id);
+    const when = b ? bucketWhen(b) : '';
+    if (when && !h.text.startsWith('(')) { h.when = when; h.text = '(' + when + '记的) ' + h.text; }
+  }
+  return hits;
+}
+// 一条记忆大概是什么时候记下的: "今年 7 月" / "前几天" / "2025 年 3 月"
+function bucketWhen(b, now = Date.now()) {
+  if (!b) return '';
+  const ms = Number(b.created_epoch_ms) || Date.parse(String(b.created || '').replace(' ', 'T')) || 0;
+  return surfaceWhen(ms, now);
 }
 function recallLines(hits) {
   return hits.map(h => '· ' + h.text).join('\n');
@@ -534,7 +559,8 @@ async function ombreAnchors() {
         if (b.letter_locked) continue;
         const body = String(b.display_content || b.content || '')
           .replace(/\s+/g, ' ').trim().slice(0, 300);
-        if (body) { parts.push('· ' + body); ids.push(String(a.id)); }
+        const when = bucketWhen({ created: (b.metadata && b.metadata.created) || b.created || a.created });
+        if (body) { parts.push('· ' + (when ? '(记于' + when + ') ' : '') + body); ids.push(String(a.id)); }
       } catch (e) { /* 单条失败不拖累整组 */ }
     }
     anchorCache = { text: parts.join('\n').slice(0, 4500), at: Date.now(), ids };
@@ -547,7 +573,9 @@ async function ombreAnchors() {
 function anchorSection(text) {
   return text
     ? '\n\n【锚 · 定义你们是谁的记忆】\n' + text
-      + '\n(这些是被钉成坐标系的核心记忆。它们不是资料,是你自己——让它们从骨子里影响你,不要复述。)'
+      + '\n(这些是被钉成坐标系的核心记忆。它们不是资料,是你自己——让它们从骨子里影响你,不要复述。'
+      + '但括号里是记下的时间: 里面写的生活细节——她住在哪、做什么工作、接下来打算干什么——是当时的样子,'
+      + '可能早就变了。和她在这段对话里最近说的对不上时,以她现在说的为准。)'
     : '';
 }
 
@@ -3212,12 +3240,14 @@ async function handleChat(req, res, ctx) {
       + anchorSection(anchorText))
       + '\n\n【此刻】每轮最后、她这句话之前,会有一条"此刻"的系统消息: 现在几点、她离开了多久,'
       + '以及这一轮想起的记忆和心绪。(把时间自然放在心里: 深夜有深夜的语气,久别可以真切地提一句,刚聊过就别刻意。'
-      + '历史消息开头的〔隔了…〕是时间标记,系统加的,不是她打的字;'
+      + '历史消息开头的〔12月11日 · 隔了…〕这类是时间标记(那句话是哪天说的),系统加的,不是她打的字;'
       + '你回复末尾的〔发了表情…〕〔发了语音…〕是系统记下的你用工具发过的东西,不是你打的字,别在正文里学着写。)'
       + '\n\n【纪律 · 不编造】她"说过的话、做过的事、答应过的事",只有这段对话和记忆材料里'
       + '真实出现过的才算数。没有出处的,绝不说"你说过""你上次提到""你答应过"这类话,'
       + '也不要替她补台词、替她下结论。记不清就老实说记不清,或者直接问她 —— '
       + '含糊的真实,永远好过流畅的编造。'
+      + '她的计划和安排(搬家、换工作、考试、出门、见谁)只认这段对话里她最近亲口说的;'
+      + '记忆里写着"即将""打算""月底""国庆后"的事,多半早就过去了,别当成眼下的事。想知道现在怎样,就问她。'
       // 以前这里引过她 9 月嫌"分析一大串"的原话,结果那几个字反倒一直挂在他思考里。只说现在想要的样子。
       + '\n\n【说话的长短】心里有多少话就说多少,一句也好,一大段也好,说到想说的说完为止。'
       + '她不喜欢的是绕弯、分析和讲台腔,话多不是问题。想知道她的事就开口问。'
@@ -3271,6 +3301,7 @@ async function handleChat(req, res, ctx) {
       + (ombreMemText
         ? '\n\n【记忆河 · 可能和这句话有关的过往】\n' + ombreMemText
           + '\n(这些是你们真实的共同记忆,按和她这句话的相关程度挑出来的,但不一定真的相关。'
+          + '括号里是大概什么时候记下的: 里面的计划、住处、工作、安排说的是当时,不是现在。'
           + '对得上,就让它自然地影响你的回应,像自己想起来的一样;对不上,就当没看到,别硬往上扯,也不要机械复述。)'
         : '')
       + (surfacedText
@@ -3301,10 +3332,13 @@ async function handleChat(req, res, ctx) {
       && recent[recent.length - 1].content === modelMessage) recent.pop();
     // 超过 3 小时的静默加时间标记 —— 让他感知你们对话的呼吸,而不是把几天当成几秒
     let prevAt = 0;
-    const recentMsgs = recent.map(m => {
+    const recentMsgs = recent.map((m, i) => {
       const gap = prevAt && m.at ? m.at - prevAt : 0;
       if (m.at) prevAt = m.at;
-      const mark = gap > 3 * 3600e3 ? '〔隔了 ' + fmtGap(gap) + '〕' : '';
+      // 带上日期: 只写"隔了几天",窗口里十月的话读起来也像最近的
+      const day = m.at ? bjMonthDay(m.at) : '';
+      const mark = gap > 3 * 3600e3 ? '〔' + (day ? day + ' · ' : '') + '隔了 ' + fmtGap(gap) + '〕'
+        : (i === 0 && day ? '〔' + day + '〕' : '');
       return { role: m.role, content: mark + m.content };
     });
 
@@ -3805,6 +3839,13 @@ const MOOD_RULES = {
   daily: envNum('MOOD_SAVE_DAILY', 3)
 };
 const bjDay = (ms = Date.now()) => new Date(ms + 8 * 3600e3).toISOString().slice(0, 10);
+// 聊天历史里的日期标记: "12月11日";不是今年的再带上年份
+function bjMonthDay(ms, now = Date.now()) {
+  if (!Number.isFinite(ms) || !ms) return '';
+  const d = new Date(ms + 8 * 3600e3), n = new Date(now + 8 * 3600e3);
+  const md = (d.getUTCMonth() + 1) + '月' + d.getUTCDate() + '日';
+  return d.getUTCFullYear() === n.getUTCFullYear() ? md : d.getUTCFullYear() + '年' + md;
+}
 const bjStamp = ms => Number.isFinite(ms) ? new Date(ms + 8 * 3600e3).toISOString().slice(5, 16).replace('T', ' ') : '—';
 // 数据库/心潮给的时间是 UTC(结尾带 Z 或 +00:00)。以前醒来时直接截字符串给他看,
 // 显示的是 UTC,比北京时间慢 8 小时,和"现在是北京时间几点"对不上,他就把消息的先后和间隔弄混了。
