@@ -3295,7 +3295,8 @@ async function handleChat(req, res, ctx) {
         const gap = lastUserAt ? Date.now() - lastUserAt : 0;
         if (gap > 30 * 60e3) t += ',距离她上次跟你说话过了 ' + fmtGap(gap);
         // 每轮贴着她这句提醒一次(离得近,模型更当回事)
-        return t + '。这一回想说多少就说多少,心里的话说完为止。';
+        // 她常回两三个字,他就跟着在思考里定"短一点"。讲明她短不等于要他短,也别在思考里先定长短
+        return t + '。她回得短,是她打字的习惯,不是要你也短。别在心里先给这一回定长短,想到哪说到哪,心里的话说完为止。';
       })()
       + (memoryText ? '\n\n【记忆摘要】\n' + memoryText : '')
       + (ombreMemText
